@@ -1,0 +1,151 @@
+## ===== .NET / C# (dotnet, MSBuild) =====
+bin/
+obj/
+[Bb]in/
+[Oo]bj/
+.vs/
+.idea/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+*.csproj.vspscc
+*.psess
+*.vsp
+*.vspx
+*.aps
+.vsconfig
+*.DotSettings.user
+artifacts/
+TestResults/
+coverage*.json
+coverage*.xml
+*.trx
+*.coverage
+*.coveragexml
+publish/
+Publish/
+[nN]uGet/
+*.nupkg
+*.snk
+*.pfx
+packages/
+
+## ===== VS Code =====
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+.ipynb_checkpoints/
+
+## ===== Avalonia / build artifacts =====
+*.designer.cs
+*.generated.cs
+Avalonia.BuildInfo.cs
+*DesignTime.resx
+
+## ===== Python virtual environment (tooling only) =====
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+## ===== Secrets / API keys =====
+.env
+.env.*
+secrets.json
+secrets.*
+api_keys.*
+apikey.*
+*.pem
+*.key
+!*.pub
+appsettings.*.Secrets.json
+*.credentials
+credentials.json
+
+## ===== Local databases (user data) =====
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+*.sqlite-shm
+*.sqlite-wal
+*.mdb
+*.accdb
+*.sqlite-journal
+*.db-journal
+*.vsv_db
+*.vsw_db
+
+## ===== Relay user data / scans / caches =====
+# Relay 7.0 permanent mod archives (never committed)
+Mods/
+Shield/
+shield.db
+RelayShieldScans/
+SafeScanSessions/
+SafeScan*.json
+SafeScan*.log
+# Steam artwork / game icon caches
+GameIcons/
+icons_cache/
+cache/
+Cache/
+artwork/
+hero_art/
+screenshot_cache/
+# Engine detection cache
+engine_cache/
+EngineDetectionCache/
+*.pck
+*.pak
+*.ucas
+*.utoc
+
+## ===== Logs / temp files =====
+*.log
+logs/
+*.tmp
+*.temp
+*.bak
+*.backup
+*.old
+*~
+*.swp
+*.swo
+Thumbs.db
+desktop.ini
+.DS_Store
+*.crdownload
+*.part
+*.partial
+
+## ===== OS specific =====
+$RECYCLE.BIN/
+System Volume Information/
+ehthumbs.db
+
+## ===== Large binary / media (not needed in VCS) =====
+*.zip
+*.7z
+*.rar
+*.tar
+*.tar.gz
+*.tgz
+*.bz2
+
+## ===== Misc / editor specific =====
+*.code-workspace
+*.sublime-*
+*.iml
+out/
+build/
+node_modules/
+

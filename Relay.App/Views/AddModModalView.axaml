@@ -1,0 +1,64 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:input="using:Avalonia.Input"
+             xmlns:vm="using:Relay.App.ViewModels"
+             x:Class="Relay.App.Views.AddModModalView"
+             x:DataType="vm:MainWindowViewModel">
+  <Border Classes="modal-surface">
+    <StackPanel Spacing="15">
+      <TextBlock Text="Dodaj moda" FontSize="22" FontWeight="SemiBold" />
+      <TextBlock Text="{Binding SelectedGame.Name}" Classes="muted" FontSize="12" />
+
+      <Button Classes="drop-zone" Classes.drop-active="{Binding IsDropTargetActive}"
+              MaxWidth="380" HorizontalAlignment="Center"
+              input:DragDrop.AllowDrop="True"
+              input:DragDrop.DragOver="OnDragOver"
+              input:DragDrop.DragLeave="OnDragLeave"
+              input:DragDrop.Drop="OnDrop">
+        <StackPanel Spacing="10" HorizontalAlignment="Center" VerticalAlignment="Center">
+          <Border Width="66" Height="66" CornerRadius="33" BorderBrush="#A6652E"
+                  BorderThickness="1" Background="#3025221F">
+            <Canvas Width="32" Height="32" HorizontalAlignment="Center" VerticalAlignment="Center">
+              <Path Data="M16,5 L16,27 M5,16 L27,16" Stroke="{StaticResource AccentBrush}"
+                    StrokeThickness="2" StrokeLineCap="Round" />
+            </Canvas>
+          </Border>
+          <TextBlock Text="Przeciągnij pliki lub foldery tutaj" FontWeight="SemiBold"
+                     HorizontalAlignment="Center" />
+          <TextBlock Text="{Binding DropPreviewMessage}" Classes="muted" FontSize="10"
+                     HorizontalAlignment="Center" TextWrapping="Wrap" MaxWidth="360" />
+        </StackPanel>
+      </Button>
+
+      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+        <TextBox Text="{Binding ModTargetPath, Mode=TwoWay}"
+                 Watermark="Folder docelowy Content/Paks/~mods" />
+        <Button Grid.Column="1" Classes="dynamic-push blue-action"
+                Content="Wybierz" Command="{Binding ChooseModTargetCommand}" />
+      </Grid>
+
+      <StackPanel IsVisible="{Binding HasModPreviewItems}" Spacing="4">
+        <TextBlock Text="Podgląd importu" Classes="muted" FontSize="11" />
+        <ItemsControl ItemsSource="{Binding ModPreviewItems}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate>
+              <TextBlock Text="{Binding}" FontSize="12" Margin="0,2" />
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <TextBlock Text="Podgląd lokalny — pliki nie zostały zaimportowane, rozpakowane ani przeskanowane."
+                   Classes="muted" FontSize="10" TextWrapping="Wrap" />
+      </StackPanel>
+
+      <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="10">
+        <Button Classes="dynamic-push back-action" Content="Wstecz" Command="{Binding GoBackCommand}" />
+        <Button Classes="dynamic-push blue-action" Content="Wybierz pliki"
+                Command="{Binding ChooseModFilesCommand}" />
+        <Button Classes="dynamic-push blue-action" Content="Wybierz folder"
+                Command="{Binding ChooseModFolderCommand}" />
+        <Button Classes="dynamic-push accent-action" Content="Zatwierdź"
+                Command="{Binding ConfirmModImportCommand}" />
+      </StackPanel>
+    </StackPanel>
+  </Border>
+</UserControl>

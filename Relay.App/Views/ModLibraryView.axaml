@@ -1,0 +1,415 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Relay.App.ViewModels"
+             x:Class="Relay.App.Views.ModLibraryView"
+             x:DataType="vm:MainWindowViewModel">
+  <Grid RowDefinitions="Auto,Auto,Auto,*" Margin="12,0,12,16">
+    <Grid x:Name="ModHeaderRow">
+    <Grid ColumnDefinitions="94,*" ColumnSpacing="19" Height="94" Margin="0,155,0,0"
+          Opacity="{Binding LibraryMenuOpacity}">
+      <Grid.Effect>
+        <BlurEffect Radius="{Binding LibraryMenuBlurRadius}" />
+      </Grid.Effect>
+      <Border Classes="mod-library-game-icon" Width="94" Height="94" CornerRadius="18" Background="#27251F"
+              BorderBrush="#F58B29" BorderThickness="1">
+        <Grid>
+          <Border Margin="2" CornerRadius="15" IsVisible="{Binding SelectedGame.HasIcon}">
+            <Border.Background>
+              <ImageBrush Source="{Binding SelectedGame.Icon}" Stretch="UniformToFill" />
+            </Border.Background>
+          </Border>
+          <Viewbox Width="40" Height="40" IsVisible="{Binding !SelectedGame.HasIcon}"
+                   HorizontalAlignment="Center" VerticalAlignment="Center">
+            <Path Data="M3,8 C3,5 6,3 9,4 L12,5 L15,4 C18,3 21,5 21,8 L20,15 C19,18 16,18 14,15 L10,15 C8,18 5,18 4,15 Z M7,9 L11,9 M9,7 L9,11 M16,8 L16.1,8 M18,10 L18.1,10"
+                  Stroke="{StaticResource AccentBrush}" StrokeThickness="1.5"
+                  StrokeLineCap="Round" />
+          </Viewbox>
+        </Grid>
+      </Border>
+      <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3">
+        <TextBlock Text="{Binding SelectedGame.Name}" FontSize="30" FontWeight="Bold"
+                   TextTrimming="CharacterEllipsis" />
+        <TextBlock Text="{Binding SelectedGame.EngineName}" Classes="muted" FontSize="16"
+                   TextTrimming="CharacterEllipsis" />
+      </StackPanel>
+    </Grid>
+    </Grid>
+
+    <Grid x:Name="ModToolbarRow" Grid.Row="1">
+    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10" Margin="0,35,0,12"
+          ClipToBounds="False"
+          Opacity="{Binding LibraryMenuOpacity}">
+      <Grid.Effect>
+        <BlurEffect Radius="{Binding LibraryMenuBlurRadius}" />
+      </Grid.Effect>
+      <TextBox Grid.Column="1" Text="{Binding ModSearchText, Mode=TwoWay}"
+               Watermark="Szukaj modów..." Classes="glass-search" Height="38"
+               Margin="0,0,54,0" />
+      <Border Grid.Column="2" Classes="filter-badge" Height="38" Width="38">
+        <TextBlock Text="≡" FontSize="18" HorizontalAlignment="Center" VerticalAlignment="Center" />
+      </Border>
+      <StackPanel Orientation="Horizontal" Spacing="8" ClipToBounds="False">
+        <Button Classes="game-add-button dynamic-push" Width="150" Height="38"
+                Command="{Binding OpenAddModModalCommand}"
+                CommandParameter="{Binding SelectedGame}">
+          <TextBlock Text="+ DODAJ" FontSize="13" FontWeight="Bold"
+                     Foreground="#17120F" HorizontalAlignment="Center" />
+        </Button>
+        <Grid x:Name="ModReverifyHost" Classes="mod-reverify-host" Width="46" Height="38"
+              ClipToBounds="False" ZIndex="1">
+          <Border x:Name="ModReverifyLabel" Classes="mod-reverify-label" IsHitTestVisible="False"
+                  HorizontalAlignment="Left">
+            <Grid ClipToBounds="True">
+              <TextBlock Text="CHECK" Foreground="#FFFFFF" FontSize="10"
+                         FontWeight="Bold" TextAlignment="Center" VerticalAlignment="Center"
+                         TextTrimming="CharacterEllipsis" MaxLines="1" Margin="12,0,0,0" />
+            </Grid>
+          </Border>
+          <Button x:Name="ModReverifyButton" Classes="mod-reverify-button dynamic-push" Width="46" Height="32"
+                  VerticalAlignment="Center" ClipToBounds="False"
+                  Command="{Binding ReverifyActiveModsCommand}"
+                  AutomationProperties.Name="Ponownie wdrażanie aktywnych modów">
+            <Viewbox Width="16" Height="16" HorizontalAlignment="Center" VerticalAlignment="Center">
+              <Canvas Width="18" Height="18">
+                <Path Data="M7,2 L14,2 Q15,2 15,3 L15,12 Q15,13 14,13 L12,13"
+                      Fill="Transparent" Stroke="#FFFFFF" StrokeThickness="1.35"
+                      StrokeLineCap="Round" StrokeJoin="Round" />
+                <Path Data="M3,5 L11,5 Q12,5 12,6 L12,15 Q12,16 11,16 L3,16 Q2,16 2,15 L2,6 Q2,5 3,5 Z"
+                      Fill="Transparent" Stroke="#FFFFFF" StrokeThickness="1.35"
+                      StrokeLineCap="Round" StrokeJoin="Round" />
+              </Canvas>
+            </Viewbox>
+          </Button>
+        </Grid>
+        <Grid x:Name="ModScanHost" Classes="mod-reverify-host" Width="46" Height="38"
+              ClipToBounds="False">
+          <Border x:Name="ModScanLabel" Classes="mod-reverify-label" IsHitTestVisible="False"
+                  HorizontalAlignment="Left">
+            <Grid ClipToBounds="True">
+              <TextBlock Text="SCAN" Foreground="#FFFFFF" FontSize="10"
+                         FontWeight="Bold" TextAlignment="Center" VerticalAlignment="Center"
+                         TextTrimming="CharacterEllipsis" MaxLines="1" Margin="12,0,0,0" />
+            </Grid>
+          </Border>
+          <Button x:Name="ModScanButton" Classes="mod-reverify-button dynamic-push" Width="46" Height="32"
+                  VerticalAlignment="Center" ClipToBounds="False"
+                  Command="{Binding SafeScanCommand}"
+                  IsEnabled="{Binding !IsSafeScanRunning}"
+                  AutomationProperties.Name="Skanuj moda">
+            <Viewbox Width="16" Height="16" HorizontalAlignment="Center" VerticalAlignment="Center">
+              <Canvas Width="18" Height="18">
+                <Path Data="M9,1.5 L15,4 L15,8 C15,12.2 12.7,15.2 9,16.5 C5.3,15.2 3,12.2 3,8 L3,4 Z"
+                      Fill="Transparent" Stroke="#FFFFFF" StrokeThickness="1.35"
+                      StrokeLineCap="Round" StrokeJoin="Round" />
+                <Path Data="M6,9 L8,11 L12.5,6.5"
+                      Fill="Transparent" Stroke="#FFFFFF" StrokeThickness="1.35"
+                      StrokeLineCap="Round" StrokeJoin="Round" />
+              </Canvas>
+            </Viewbox>
+          </Button>
+        </Grid>
+      </StackPanel>
+    </Grid>
+    </Grid>
+
+    <Grid x:Name="ModTitleRow" Grid.Row="2">
+      <TextBlock Text="Biblioteka modów" FontSize="13" FontWeight="Bold" Margin="0,0,0,8"
+                 Opacity="{Binding LibraryMenuOpacity}">
+        <TextBlock.Effect>
+          <BlurEffect Radius="{Binding LibraryMenuBlurRadius}" />
+        </TextBlock.Effect>
+      </TextBlock>
+    </Grid>
+      <ScrollViewer Grid.RowSpan="4" ZIndex="-1"
+                    VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel>
+          <Border Height="{Binding #ModHeaderRow.Bounds.Height}" />
+          <Border Height="{Binding #ModToolbarRow.Bounds.Height}" />
+          <Border Height="{Binding #ModTitleRow.Bounds.Height}" />
+        <ItemsControl ItemsSource="{Binding ModLibraryItems}" Margin="20,20,20,150">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:ModCardViewModel">
+              <Grid Height="76" Margin="0,0,0,20" ClipToBounds="False"
+                    Panel.ZIndex="{Binding OptionsZIndex}">
+              <Border Classes="game-card mod-card"
+                      Classes.focused="{Binding IsFocused}"
+                      Opacity="{Binding FocusOpacity}">
+                <Border.Effect>
+                  <BlurEffect Radius="{Binding FocusBlurRadius}" />
+                </Border.Effect>
+                <Grid ColumnDefinitions="52,*,Auto,Auto" ColumnSpacing="12" Margin="10,8">
+                  <Border Classes="game-icon-glow" Width="52" Height="52" CornerRadius="9"
+                          Background="#211B16" ClipToBounds="False">
+                    <Grid IsHitTestVisible="False">
+                      <Border Margin="1" CornerRadius="8" BorderBrush="#A96E4A" BorderThickness="1">
+                        <Border.Background>
+                          <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,100%">
+                            <GradientStop Color="#705044" Offset="0" />
+                            <GradientStop Color="#181110" Offset="0.3" />
+                            <GradientStop Color="#080707" Offset="0.7" />
+                            <GradientStop Color="#6C2A0B" Offset="1" />
+                          </LinearGradientBrush>
+                        </Border.Background>
+                      </Border>
+                      <Viewbox Width="46" Height="46" HorizontalAlignment="Center" VerticalAlignment="Center"
+                               IsVisible="{Binding HasReadyIcon}">
+                        <Canvas Width="100" Height="100">
+                          <Canvas.RenderTransform>
+                            <TranslateTransform X="0.5" Y="-0.5" />
+                          </Canvas.RenderTransform>
+                          <Path Data="M26,15 L64,15 L81,32 L81,79 Q81,86 74,86 L26,86 Q18,86 18,78 L18,23 Q18,15 26,15 Z"
+                                Stroke="#D37A44" StrokeThickness="1.8" StrokeJoin="Round">
+                            <Path.Fill>
+                              <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,100%">
+                                <GradientStop Color="#8A756D" Offset="0" />
+                                <GradientStop Color="#251815" Offset="0.35" />
+                                <GradientStop Color="#110D0C" Offset="0.7" />
+                                <GradientStop Color="#853108" Offset="1" />
+                              </LinearGradientBrush>
+                            </Path.Fill>
+                          </Path>
+                          <Path Data="M64,15 L64,32 L81,32 Z" Fill="#B84307" Stroke="#FF8A1B" StrokeThickness="1.5" />
+                          <Path Data="M40,39 L32,47 L40,54 M59,39 L67,47 L59,54 M54,34 L45,59"
+                                Stroke="#FF8B0A" StrokeThickness="4" StrokeLineCap="Round" StrokeJoin="Round" />
+                          <Path Data="M31,65 L68,65 M35,72 L64,72 M39.5,79 L59.5,79"
+                                Stroke="#C7794D" StrokeThickness="3" StrokeLineCap="Round" />
+                        </Canvas>
+                      </Viewbox>
+                      <Viewbox Width="46" Height="46" HorizontalAlignment="Center" VerticalAlignment="Center"
+                               IsVisible="{Binding HasDownloadIcon}">
+                        <Canvas Width="100" Height="100">
+                          <Canvas.RenderTransform>
+                            <TranslateTransform Y="-1" />
+                          </Canvas.RenderTransform>
+                          <Path Data="M20,54 L50,44 L80,54 L80,78 L50,90 L20,78 Z"
+                                Stroke="#EB873F" StrokeThickness="1.5" StrokeJoin="Round">
+                            <Path.Fill>
+                              <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,100%">
+                                <GradientStop Color="#4A3330" Offset="0" />
+                                <GradientStop Color="#21110E" Offset="0.5" />
+                                <GradientStop Color="#E45B06" Offset="1" />
+                              </LinearGradientBrush>
+                            </Path.Fill>
+                          </Path>
+                          <Path Data="M50,65 L50,90 L80,78 L80,54 Z" Fill="#B03A06" Stroke="#FF7A0A" StrokeThickness="1.4" />
+                          <Path Data="M20,54 L50,65 L39,72 L11,62 Z M80,54 L50,65 L61,72 L89,62 Z"
+                                Fill="#70534C" Stroke="#D99671" StrokeThickness="1.6" StrokeJoin="Round" />
+                          <Path Data="M45,12 L55,12 L55,29 L63,29 L50,43 L37,29 L45,29 Z"
+                                Fill="#FF850A" Stroke="#FFAC4D" StrokeThickness="1.4" StrokeJoin="Round" />
+                          <Path Data="M50,67 L50,89" Stroke="#FF9D20" StrokeThickness="2" />
+                        </Canvas>
+                      </Viewbox>
+                      <Viewbox Width="46" Height="46" HorizontalAlignment="Center" VerticalAlignment="Center"
+                               IsVisible="{Binding HasRepairIcon}">
+                        <Canvas Width="100" Height="100">
+                          <Canvas.RenderTransform>
+                            <TranslateTransform X="-1.5" Y="-1" />
+                          </Canvas.RenderTransform>
+                          <Path Data="M25,16 C18,23 19,34 27,40 C31,43 35,44 39,43 L70,77 C74,82 80,82 84,78 C88,74 87,69 83,65 L50,34 C52,28 49,20 43,16 C39,13 34,12 30,14 L39,23 L36,30 L29,32 L20,23 C20,20 22,18 25,16 Z"
+                                Fill="#655B58" Stroke="#C4A298" StrokeThickness="2" StrokeJoin="Round" />
+                          <Ellipse Canvas.Left="75" Canvas.Top="69" Width="6" Height="6" Fill="#1A1312" Stroke="#D19679" StrokeThickness="1" />
+                          <Path Data="M17,80 L42,55 L50,63 L25,88 Q20,92 16,88 Q12,84 17,80 Z"
+                                Fill="#D65004" Stroke="#FF9323" StrokeThickness="2" StrokeJoin="Round" />
+                          <Path Data="M44,54 L72,26 L74,20 L85,14 L90,19 L84,30 L78,31 L50,59 Z"
+                                Fill="#A9A29B" Stroke="#DFB19B" StrokeThickness="1.6" StrokeJoin="Round" />
+                          <Path Data="M17,83 L39,61 M22,87 L43,66 M42,52 L51,61"
+                                Stroke="#FFAB28" StrokeThickness="2.5" StrokeLineCap="Round" />
+                        </Canvas>
+                      </Viewbox>
+                    </Grid>
+                  </Border>
+                  <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3">
+                    <TextBlock Text="{Binding Name}" FontSize="14" FontWeight="Bold" />
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                      <TextBlock Text="{Binding SizeLabel}" Classes="muted" FontSize="10" />
+                      <TextBlock Text="·" Classes="muted" FontSize="10" />
+                      <TextBlock Text="{Binding Format}" Classes="muted" FontSize="10" />
+                      <TextBlock Text="·" Classes="muted" FontSize="10" />
+                      <TextBlock Text="{Binding ModType}" Classes="muted" FontSize="10" />
+                    </StackPanel>
+                  </StackPanel>
+                  <Grid Grid.Column="2" Classes="mod-state-host" Width="46" Height="36"
+                        VerticalAlignment="Center" ClipToBounds="False">
+                    <Border Classes="mod-status-label"
+                            Classes.active="{Binding IsStatusActive}"
+                            Classes.running="{Binding IsStatusRunning}"
+                            Classes.inactive="{Binding IsStatusInactive}"
+                            Classes.error="{Binding IsStatusError}"
+                            Classes.disabled="{Binding IsStatusDisabled}"
+                            IsHitTestVisible="False">
+                      <TextBlock Text="{Binding StatusLabel}" Foreground="#FFFFFF" FontSize="10"
+                                 FontWeight="Bold" TextAlignment="Center" VerticalAlignment="Center"
+                                 TextTrimming="CharacterEllipsis" MaxLines="1" Margin="9,0,9,0" />
+                    </Border>
+                    <Border Classes="mod-state-indicator mod-state-active"
+                            IsVisible="{Binding IsStatusActive}"
+                            AutomationProperties.Name="Aktywny · zainstalowany">
+                      <Viewbox Width="16" Height="16" HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <Canvas Width="24" Height="24">
+                          <Path Data="M6,12 L10,16 L18,8" Stroke="#FFFFFF" StrokeThickness="2"
+                                StrokeLineCap="Round" StrokeJoin="Round" />
+                        </Canvas>
+                      </Viewbox>
+                    </Border>
+                    <Border Classes="mod-state-indicator mod-state-running"
+                            IsVisible="{Binding IsStatusRunning}"
+                            AutomationProperties.Name="Aktywny · gra uruchomiona">
+                      <Viewbox Width="16" Height="16" HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <Canvas Width="24" Height="24">
+                          <Path Data="M6,12 L10,16 L18,8" Stroke="#FFFFFF" StrokeThickness="2"
+                                StrokeLineCap="Round" StrokeJoin="Round" />
+                        </Canvas>
+                      </Viewbox>
+                    </Border>
+                    <Border Classes="mod-state-indicator mod-state-inactive"
+                            IsVisible="{Binding IsStatusInactive}"
+                            AutomationProperties.Name="Niezainstalowany">
+                      <Viewbox Width="16" Height="16" HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <Canvas Width="24" Height="24">
+                          <Path Data="M6,12 L18,12" Stroke="#FFFFFF" StrokeThickness="2"
+                                StrokeLineCap="Round" />
+                        </Canvas>
+                      </Viewbox>
+                    </Border>
+                    <Border Classes="mod-state-indicator mod-state-error"
+                            IsVisible="{Binding IsStatusDisabled}"
+                            AutomationProperties.Name="Wyłączony">
+                      <Viewbox Width="16" Height="16" HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <Canvas Width="24" Height="24">
+                          <Path Data="M6,12 L10,16 L18,8" Stroke="#FFFFFF" StrokeThickness="2"
+                                StrokeLineCap="Round" StrokeJoin="Round" />
+                        </Canvas>
+                      </Viewbox>
+                    </Border>
+                    <Border Classes="mod-state-indicator mod-state-error"
+                            IsVisible="{Binding IsStatusError}"
+                            AutomationProperties.Name="Błąd">
+                      <Viewbox Width="16" Height="16" HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <Canvas Width="24" Height="24">
+                          <Path Data="M12,4 C7,4 4,7 4,12 C4,17 7,20 12,20 C17,20 20,17 20,12 C20,7 17,4 12,4 Z M8,9 L10,11 M14,9 L16,11 M9,16 C11,14 13,14 15,16"
+                                Stroke="#FFFFFF" StrokeThickness="1.5" StrokeLineCap="Round" StrokeJoin="Round" />
+                        </Canvas>
+                      </Viewbox>
+                    </Border>
+                  </Grid>
+                  <Grid Grid.Column="3">
+                    <Button x:Name="ModOptionsButton" Classes="card-icon-button dynamic-push"
+                            Command="{Binding $parent[UserControl].DataContext.ToggleModOptionsCommand}"
+                            CommandParameter="{Binding}"
+                            VerticalAlignment="Center">
+                      <Viewbox Width="18" Height="18">
+                        <Canvas Width="20" Height="20">
+                          <Ellipse Canvas.Left="2" Canvas.Top="8.5" Width="3" Height="3"
+                                   Fill="{StaticResource TextPrimaryBrush}" />
+                          <Ellipse Canvas.Left="8.5" Canvas.Top="8.5" Width="3" Height="3"
+                                   Fill="{StaticResource TextPrimaryBrush}" />
+                          <Ellipse Canvas.Left="15" Canvas.Top="8.5" Width="3" Height="3"
+                                   Fill="{StaticResource TextPrimaryBrush}" />
+                        </Canvas>
+                      </Viewbox>
+                    </Button>
+                  </Grid>
+                </Grid>
+              </Border>
+                    <Popup IsOpen="{Binding IsOptionsOpen, Mode=OneWay}"
+                           PlacementTarget="{Binding #ModOptionsButton}"
+                           Placement="BottomEdgeAlignedRight"
+                           IsLightDismissEnabled="True"
+                           PlacementConstraintAdjustment="FlipY, SlideX, SlideY, ResizeY"
+                           Closed="OnModOptionsClosed">
+                      <Border Classes="game-options-menu glass-surface" Margin="8">
+                        <StackPanel Spacing="2">
+                          <Button Classes="game-option-item dynamic-push"
+                                  Command="{Binding $parent[UserControl].DataContext.DisableModCommand}"
+                                  CommandParameter="{Binding}"
+                                  IsVisible="{Binding IsStatusActive}">
+                            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                              <Viewbox Width="16" Height="16">
+                                <Canvas Width="24" Height="24">
+                                  <Path Data="M12,3 L12,12 M7,5 A8,8 0 1 0 17,5"
+                                        Stroke="{StaticResource BlueBrush}" StrokeThickness="1.7" StrokeLineCap="Round" />
+                                </Canvas>
+                              </Viewbox>
+                              <TextBlock Text="Wyłącz" Foreground="{StaticResource BlueBrush}" VerticalAlignment="Center" />
+                            </StackPanel>
+                          </Button>
+                          <Button Classes="game-option-item dynamic-push"
+                                  Command="{Binding $parent[UserControl].DataContext.DisableModCommand}"
+                                  CommandParameter="{Binding}"
+                                  IsVisible="{Binding IsStatusRunning}">
+                            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                              <Viewbox Width="16" Height="16">
+                                <Canvas Width="24" Height="24">
+                                  <Path Data="M12,3 L12,12 M7,5 A8,8 0 1 0 17,5"
+                                        Stroke="{StaticResource BlueBrush}" StrokeThickness="1.7" StrokeLineCap="Round" />
+                                </Canvas>
+                              </Viewbox>
+                              <TextBlock Text="Wyłącz" Foreground="{StaticResource BlueBrush}" VerticalAlignment="Center" />
+                            </StackPanel>
+                          </Button>
+                          <Button Classes="game-option-item dynamic-push"
+                                  Command="{Binding $parent[UserControl].DataContext.InstallModCommand}"
+                                  CommandParameter="{Binding}"
+                                  IsVisible="{Binding IsStatusInactive}">
+                            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                              <Viewbox Width="16" Height="16">
+                                <Canvas Width="24" Height="24">
+                                  <Path Data="M12,3 L12,12 M7,5 A8,8 0 1 0 17,5"
+                                        Stroke="{StaticResource GreenBrush}" StrokeThickness="1.7" StrokeLineCap="Round" />
+                                </Canvas>
+                              </Viewbox>
+                              <TextBlock Text="Włącz" Foreground="{StaticResource GreenBrush}" VerticalAlignment="Center" />
+                            </StackPanel>
+                          </Button>
+                          <Button Classes="game-option-item dynamic-push"
+                                  Command="{Binding $parent[UserControl].DataContext.InstallModCommand}"
+                                  CommandParameter="{Binding}"
+                                  IsVisible="{Binding IsStatusDisabled}">
+                            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                              <Viewbox Width="16" Height="16">
+                                <Canvas Width="24" Height="24">
+                                  <Path Data="M12,3 L12,12 M7,5 A8,8 0 1 0 17,5"
+                                        Stroke="{StaticResource GreenBrush}" StrokeThickness="1.7" StrokeLineCap="Round" />
+                                </Canvas>
+                              </Viewbox>
+                              <TextBlock Text="Włącz" Foreground="{StaticResource GreenBrush}" VerticalAlignment="Center" />
+                            </StackPanel>
+                          </Button>
+                          <Button Classes="game-option-item dynamic-push"
+                                  Command="{Binding $parent[UserControl].DataContext.OpenRestartModConfirmationCommand}"
+                                  CommandParameter="{Binding}">
+                            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                              <Viewbox Width="16" Height="16">
+                                <Canvas Width="24" Height="24">
+                                  <Path Data="M19,7 A8,8 0 1 0 20,13 M19,3 L19,7 L15,7"
+                                        Stroke="{StaticResource BlueBrush}" StrokeThickness="1.7"
+                                        StrokeLineCap="Round" StrokeJoin="Round" />
+                                </Canvas>
+                              </Viewbox>
+                              <TextBlock Text="Zrestartuj moda" Foreground="{StaticResource BlueBrush}" VerticalAlignment="Center" />
+                            </StackPanel>
+                          </Button>
+                          <Button Classes="game-option-item destructive-option dynamic-push"
+                                  Command="{Binding $parent[UserControl].DataContext.OpenDeleteModConfirmationCommand}"
+                                  CommandParameter="{Binding}">
+                            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                              <Viewbox Width="16" Height="16">
+                                <Canvas Width="24" Height="25">
+                                  <Path Data="M4,7 L20,7 M9,7 L9,4 L15,4 L15,7 M7,7 L8,21 L16,21 L17,7 M10,10 L10,18 M14,10 L14,18"
+                                        Stroke="#F08083" StrokeThickness="1.5" />
+                                </Canvas>
+                              </Viewbox>
+                              <TextBlock Text="Usuń moda" Foreground="#F08083" VerticalAlignment="Center" />
+                            </StackPanel>
+                          </Button>
+                        </StackPanel>
+                      </Border>
+                    </Popup>
+              </Grid>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        </StackPanel>
+      </ScrollViewer>
+  </Grid>
+</UserControl>

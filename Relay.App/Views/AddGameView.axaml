@@ -1,0 +1,18 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="Relay.App.Views.AddGameView">
+  <StackPanel Spacing="24">
+    <StackPanel Spacing="6">
+      <TextBlock Text="Dodaj grę" FontSize="30" FontWeight="Bold" />
+      <TextBlock Text="Przygotuj profil gry do przyszłego zarządzania modami." Classes="muted" FontSize="14" />
+    </StackPanel>
+    <Border Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrush}"
+            BorderThickness="1" CornerRadius="16" Padding="24">
+      <StackPanel Spacing="10">
+        <TextBlock Text="Dodawanie gier nie jest jeszcze dostępne" FontSize="18" FontWeight="SemiBold" />
+        <TextBlock Text="Ten ekran jest punktem wejścia nawigacji. Wykrywanie gier i zapis profili pojawią się w późniejszym etapie."
+                   Classes="muted" TextWrapping="Wrap" />
+      </StackPanel>
+    </Border>
+  </StackPanel>
+</UserControl>

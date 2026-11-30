@@ -1,0 +1,1142 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="using:Relay.App.Controls">
+  <Styles.Resources>
+    <SolidColorBrush x:Key="AppBackgroundBrush" Color="#101010" />
+    <LinearGradientBrush x:Key="AppShellGradient" StartPoint="0%,0%" EndPoint="100%,100%">
+      <GradientStop Color="#261A11" Offset="0" />
+      <GradientStop Color="#171411" Offset="0.34" />
+      <GradientStop Color="#101010" Offset="0.76" />
+      <GradientStop Color="#0D0D0D" Offset="1" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="BackdropGradient" StartPoint="0%,0%" EndPoint="100%,100%">
+      <GradientStop Color="#2A1D14" Offset="0" />
+      <GradientStop Color="#181512" Offset="0.36" />
+      <GradientStop Color="#101010" Offset="0.78" />
+      <GradientStop Color="#0D0D0D" Offset="1" />
+    </LinearGradientBrush>
+    <SolidColorBrush x:Key="PanelBrush" Color="#1C1C1C" />
+    <SolidColorBrush x:Key="PanelRaisedBrush" Color="#252525" />
+    <SolidColorBrush x:Key="AccentBrush" Color="#F58B29" />
+    <SolidColorBrush x:Key="AccentPressedBrush" Color="#D87919" />
+    <SolidColorBrush x:Key="TextPrimaryBrush" Color="#EEEEEE" />
+    <SolidColorBrush x:Key="TextMutedBrush" Color="#999999" />
+    <SolidColorBrush x:Key="BorderBrush" Color="#403A34" />
+    <SolidColorBrush x:Key="FieldBrush" Color="#171717" />
+    <SolidColorBrush x:Key="BlueBrush" Color="#55AEFF" />
+    <SolidColorBrush x:Key="GreenBrush" Color="#55DC85" />
+    <SolidColorBrush x:Key="ActionBlueBrush" Color="#3789D8" />
+    <SolidColorBrush x:Key="ActionBluePressedBrush" Color="#286EB5" />
+    <SolidColorBrush x:Key="ActionRedBrush" Color="#C84D50" />
+    <SolidColorBrush x:Key="ActionRedPressedBrush" Color="#A7373D" />
+    <SolidColorBrush x:Key="ToggleSwitchFillOn" Color="#F58B29" />
+    <SolidColorBrush x:Key="ToggleSwitchFillOnPointerOver" Color="#FFAB61" />
+    <SolidColorBrush x:Key="ToggleSwitchFillOnPressed" Color="#D87919" />
+    <SolidColorBrush x:Key="ToggleSwitchStrokeOn" Color="#F58B29" />
+    <SolidColorBrush x:Key="ToggleSwitchStrokeOnPointerOver" Color="#FFAB61" />
+    <SolidColorBrush x:Key="ToggleSwitchStrokeOnPressed" Color="#D87919" />
+    <LinearGradientBrush x:Key="AccentSurfaceBrush" StartPoint="0%,0%" EndPoint="0%,100%">
+      <GradientStop Color="#FFAB61" Offset="0" />
+      <GradientStop Color="#F58B29" Offset="0.55" />
+      <GradientStop Color="#DA751D" Offset="1" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="CardSurfaceBrush" StartPoint="0%,0%" EndPoint="100%,100%">
+      <GradientStop Color="#282522" Offset="0" />
+      <GradientStop Color="#1C1C1C" Offset="1" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="GlassSurfaceBrush" StartPoint="0%,0%" EndPoint="100%,100%">
+      <GradientStop Color="#D54A3A33" Offset="0" />
+      <GradientStop Color="#C51B1818" Offset="0.35" />
+      <GradientStop Color="#BA211916" Offset="0.72" />
+      <GradientStop Color="#D0482112" Offset="1" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="GlassControlBrush" StartPoint="0%,0%" EndPoint="0%,100%">
+      <GradientStop Color="#D44C403C" Offset="0" />
+      <GradientStop Color="#C42B2422" Offset="0.27" />
+      <GradientStop Color="#B81D1918" Offset="0.75" />
+      <GradientStop Color="#D63B2820" Offset="1" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="GlassSelectedBrush" StartPoint="0%,0%" EndPoint="100%,100%">
+      <GradientStop Color="#DE72503D" Offset="0" />
+      <GradientStop Color="#CF37221B" Offset="0.55" />
+      <GradientStop Color="#D7742C0D" Offset="1" />
+    </LinearGradientBrush>
+  </Styles.Resources>
+
+  <Style Selector="Window">
+    <Setter Property="Background" Value="{StaticResource AppBackgroundBrush}" />
+    <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+    <Setter Property="FontFamily" Value="avares://Avalonia.Fonts.Inter/Assets#Inter" />
+  </Style>
+
+  <Style Selector="Button">
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
+
+  <Style Selector="Grid.game-artwork">
+    <Setter Property="Transitions">
+      <Transitions><DoubleTransition Property="Opacity" Duration="0:0:0.4" /></Transitions>
+    </Setter>
+  </Style>
+
+  <Style Selector="Window.animations-disabled Grid.game-artwork">
+    <Setter Property="Transitions"><Transitions /></Setter>
+  </Style>
+
+  <Style Selector="Border.mod-library-game-icon">
+    <Setter Property="BoxShadow" Value="0 0 18 2 #80F26E16, 0 0 4 0 #A0FF9A3D" />
+  </Style>
+
+  <Style Selector="Window.soft-shadow-disabled Border.mod-library-game-icon">
+    <Setter Property="BoxShadow" Value="0 0 0 0 #00000000" />
+  </Style>
+
+  <Style Selector="Window.animations-disabled Border.game-card">
+    <Setter Property="Transitions">
+      <Transitions />
+    </Setter>
+  </Style>
+
+  <Style Selector="Window.animations-disabled Border.game-options-menu">
+    <Setter Property="Transitions">
+      <Transitions />
+    </Setter>
+  </Style>
+
+  <Style Selector="Window.animations-disabled Border.modal-surface">
+    <Setter Property="Transitions">
+      <Transitions />
+    </Setter>
+  </Style>
+
+  <Style Selector="Border.modal-overlay">
+    <Setter Property="Transitions">
+      <Transitions><DoubleTransition Property="Opacity" Duration="0:0:0.25" /></Transitions>
+    </Setter>
+  </Style>
+
+  <Style Selector="Window.animations-disabled Border.modal-overlay">
+    <Setter Property="Transitions">
+      <Transitions />
+    </Setter>
+  </Style>
+
+  <Style Selector="Border.app-shell">
+    <Setter Property="Background" Value="{StaticResource AppShellGradient}" />
+    <Setter Property="BorderBrush" Value="#6A482C" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="18" />
+  </Style>
+
+  <Style Selector="Border.app-backdrop">
+    <Setter Property="Background" Value="{StaticResource BackdropGradient}" />
+  </Style>
+
+  <Style Selector="Window:not(.animations-disabled) Border.ambient-cloud-one">
+    <Style.Animations>
+      <Animation Duration="0:0:7" IterationCount="INFINITE" PlaybackDirection="Alternate">
+        <KeyFrame Cue="0%"><Setter Property="Opacity" Value="0.7" /><Setter Property="TranslateTransform.X" Value="-35" /></KeyFrame>
+        <KeyFrame Cue="100%"><Setter Property="Opacity" Value="1" /><Setter Property="TranslateTransform.X" Value="35" /></KeyFrame>
+      </Animation>
+    </Style.Animations>
+  </Style>
+
+  <Style Selector="Window:not(.animations-disabled) Image.ambient-cloud-texture">
+    <Style.Animations>
+      <Animation Duration="0:0:8" IterationCount="INFINITE" PlaybackDirection="Alternate">
+        <KeyFrame Cue="0%"><Setter Property="TranslateTransform.X" Value="-25" /></KeyFrame>
+        <KeyFrame Cue="100%"><Setter Property="TranslateTransform.X" Value="25" /></KeyFrame>
+      </Animation>
+    </Style.Animations>
+  </Style>
+
+  <Style Selector="Window:not(.animations-disabled) Border.ambient-cloud-two">
+    <Style.Animations>
+      <Animation Duration="0:0:6" IterationCount="INFINITE" PlaybackDirection="Alternate">
+        <KeyFrame Cue="0%"><Setter Property="Opacity" Value="0.8" /><Setter Property="TranslateTransform.X" Value="35" /></KeyFrame>
+        <KeyFrame Cue="100%"><Setter Property="Opacity" Value="1" /><Setter Property="TranslateTransform.X" Value="-35" /></KeyFrame>
+      </Animation>
+    </Style.Animations>
+  </Style>
+
+  <Style Selector="Window:not(.animations-disabled) Border.ambient-ribbon-one">
+    <Style.Animations>
+      <Animation Duration="0:0:5.5" IterationCount="INFINITE" PlaybackDirection="Alternate">
+        <KeyFrame Cue="0%"><Setter Property="Opacity" Value="0.7" /><Setter Property="TranslateTransform.X" Value="-55" /></KeyFrame>
+        <KeyFrame Cue="100%"><Setter Property="Opacity" Value="1" /><Setter Property="TranslateTransform.X" Value="55" /></KeyFrame>
+      </Animation>
+    </Style.Animations>
+  </Style>
+
+  <Style Selector="Window:not(.animations-disabled) Border.ambient-ribbon-two">
+    <Style.Animations>
+      <Animation Duration="0:0:6.5" IterationCount="INFINITE" PlaybackDirection="Alternate">
+        <KeyFrame Cue="0%"><Setter Property="Opacity" Value="1" /><Setter Property="TranslateTransform.X" Value="40" /></KeyFrame>
+        <KeyFrame Cue="100%"><Setter Property="Opacity" Value="0.65" /><Setter Property="TranslateTransform.X" Value="-40" /></KeyFrame>
+      </Animation>
+    </Style.Animations>
+  </Style>
+
+  <Style Selector="Window:not(.animations-disabled) Canvas.ambient-particles">
+    <Style.Animations>
+      <Animation Duration="0:0:5" IterationCount="INFINITE" PlaybackDirection="Alternate">
+        <KeyFrame Cue="0%"><Setter Property="Opacity" Value="0.25" /></KeyFrame>
+        <KeyFrame Cue="100%"><Setter Property="Opacity" Value="0.8" /></KeyFrame>
+      </Animation>
+    </Style.Animations>
+  </Style>
+
+  <Style Selector="Border.window-controls">
+    <Setter Property="CornerRadius" Value="11" />
+    <Setter Property="Padding" Value="2" />
+    <Setter Property="Background" Value="{StaticResource GlassControlBrush}" />
+    <Setter Property="BorderBrush" Value="#82685C55" />
+    <Setter Property="BoxShadow" Value="0 4 14 0 #80000000, 0 -1 3 0 #22FFFFFF" />
+  </Style>
+
+  <Style Selector="Button.window-caption-button">
+    <Setter Property="Width" Value="25" />
+    <Setter Property="Height" Value="22" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="FontSize" Value="12" />
+  </Style>
+
+  <Style Selector="Button.window-caption-button:pointerover">
+    <Setter Property="Background" Value="#50312B25" />
+    <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+  </Style>
+
+  <Style Selector="Button.window-close-button:pointerover">
+    <Setter Property="Background" Value="#C83D2924" />
+    <Setter Property="Foreground" Value="#FFFFF4F0" />
+  </Style>
+
+  <Style Selector="TextBlock">
+    <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+  </Style>
+
+  <Style Selector="TextBlock.muted">
+    <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}" />
+  </Style>
+
+  <Style Selector="TextBlock.path-valid">
+    <Setter Property="Foreground" Value="{StaticResource GreenBrush}" />
+  </Style>
+
+  <Style Selector="Border.catalog-suggestions">
+    <Setter Property="Background" Value="#F01B1B1B" />
+    <Setter Property="BorderBrush" Value="#594C40" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="10" />
+    <Setter Property="Padding" Value="4" />
+    <Setter Property="BoxShadow" Value="0 8 22 2 #90000000" />
+  </Style>
+
+  <Style Selector="TextBlock.version-label">
+    <Setter Property="FontSize" Value="10" />
+    <Setter Property="LetterSpacing" Value="1.2" />
+  </Style>
+
+  <Style Selector="Button.dynamic-push">
+    <Setter Property="Margin" Value="0,0,0,4" />
+    <Setter Property="BorderThickness" Value="1,1,1,4" />
+    <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}" />
+    <Setter Property="Background" Value="{StaticResource PanelRaisedBrush}" />
+    <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+    <Setter Property="CornerRadius" Value="12" />
+    <Setter Property="Transitions">
+      <Transitions>
+        <ThicknessTransition Property="Margin" Duration="0:0:0.12" />
+        <BrushTransition Property="Background" Duration="0:0:0.12" />
+        <BrushTransition Property="BorderBrush" Duration="0:0:0.12" />
+      </Transitions>
+    </Setter>
+  </Style>
+
+  <Style Selector="Button.dynamic-push:pressed">
+    <Setter Property="Margin" Value="0,3,0,1" />
+    <Setter Property="BorderThickness" Value="1,1,1,1" />
+    <Setter Property="Background" Value="{StaticResource PanelBrush}" />
+  </Style>
+
+  <Style Selector="Window.dynamic-push-disabled Button.dynamic-push">
+    <Setter Property="Margin" Value="0" />
+    <Setter Property="BorderThickness" Value="1" />
+  </Style>
+
+  <Style Selector="Window.dynamic-push-disabled Button.dynamic-push:pressed">
+    <Setter Property="Margin" Value="0" />
+    <Setter Property="BorderThickness" Value="1" />
+  </Style>
+
+  <Style Selector="Window.animations-disabled Button">
+    <Setter Property="Transitions">
+      <Transitions />
+    </Setter>
+  </Style>
+
+  <Style Selector="Window.animations-disabled controls|CompletionCheck">
+    <Setter Property="Transitions">
+      <Transitions />
+    </Setter>
+  </Style>
+
+  <Style Selector="Window.animations-disabled Ellipse">
+    <Setter Property="Transitions">
+      <Transitions />
+    </Setter>
+  </Style>
+
+  <Style Selector="Button.accent-action">
+    <Setter Property="Background" Value="{StaticResource AccentSurfaceBrush}" />
+    <Setter Property="BorderBrush" Value="{StaticResource AccentPressedBrush}" />
+    <Setter Property="Foreground" Value="#17120F" />
+  </Style>
+
+  <Style Selector="Button.accent-action:pressed">
+    <Setter Property="Background" Value="{StaticResource AccentPressedBrush}" />
+  </Style>
+
+  <Style Selector="Border.glass-surface">
+    <Setter Property="Background" Value="{StaticResource GlassSurfaceBrush}" />
+    <Setter Property="BorderBrush" Value="#806F5A50" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="BoxShadow" Value="0 12 34 2 #85000000" />
+  </Style>
+
+  <Style Selector="Window.soft-shadow-disabled Border.glass-surface">
+    <Setter Property="BoxShadow" Value="0 0 0 0 #00000000" />
+  </Style>
+
+  <Style Selector="Button.notification-button">
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="CornerRadius" Value="12" />
+    <Setter Property="Background" Value="#282523" />
+    <Setter Property="Foreground" Value="#EAE8E6" />
+    <Setter Property="BorderBrush" Value="#5A514C" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Margin" Value="0" />
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Border Background="{TemplateBinding Background}"
+                BorderBrush="{TemplateBinding BorderBrush}"
+                BorderThickness="{TemplateBinding BorderThickness}"
+                CornerRadius="{TemplateBinding CornerRadius}"
+                BoxShadow="0 1 4 0 #70000000">
+          <ContentPresenter Content="{TemplateBinding Content}"
+                            HorizontalAlignment="Center" VerticalAlignment="Center" />
+        </Border>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style Selector="Button.notification-button:pointerover">
+    <Setter Property="Background" Value="#383330" />
+    <Setter Property="BorderBrush" Value="#766C65" />
+  </Style>
+  <Style Selector="Button.notification-button:pressed">
+    <Setter Property="Background" Value="#1C1917" />
+    <Setter Property="BorderBrush" Value="#5A514C" />
+  </Style>
+  <Style Selector="Border.notifications-popup">
+    <Setter Property="CornerRadius" Value="12" />
+    <Setter Property="Padding" Value="0" />
+  </Style>
+
+  <Style Selector="Window.soft-shadow-disabled Border.game-card">
+    <Setter Property="BoxShadow" Value="0 0 0 0 #00000000" />
+  </Style>
+
+  <Style Selector="Window.soft-shadow-disabled Border.game-options-menu">
+    <Setter Property="BoxShadow" Value="0 0 0 0 #00000000" />
+  </Style>
+
+  <Style Selector="Border.navi-panel">
+    <Setter Property="CornerRadius" Value="0,0,24,24" />
+    <Setter Property="BorderBrush" Value="#81512B" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Background" Value="{StaticResource GlassSurfaceBrush}" />
+    <Setter Property="BoxShadow" Value="0 8 25 3 #713F1805, 0 2 8 0 #70F5751B" />
+    <Setter Property="ClipToBounds" Value="True" />
+  </Style>
+
+  <Style Selector="Window.animations-disabled Border.navi-hover-overlay">
+    <Setter Property="Transitions">
+      <Transitions />
+    </Setter>
+  </Style>
+
+  <Style Selector="Window.animations-disabled Border.navi-panel">
+    <Setter Property="Transitions">
+      <Transitions />
+    </Setter>
+  </Style>
+
+  <Style Selector="Button.navi-action">
+    <Setter Property="Width" Value="91" />
+    <Setter Property="Height" Value="53" />
+    <Setter Property="Padding" Value="4" />
+    <Setter Property="CornerRadius" Value="12" />
+    <Setter Property="Background" Value="{StaticResource GlassControlBrush}" />
+    <Setter Property="BorderBrush" Value="#806B5A50" />
+    <Setter Property="BorderThickness" Value="1,1,1,3" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
+
+  <Style Selector="Button.navi-action:pointerover">
+    <Setter Property="Background" Value="#3A2B20" />
+    <Setter Property="BorderBrush" Value="#B56B30" />
+  </Style>
+
+  <Style Selector="Button.navi-action.accent-action">
+    <Setter Property="Background" Value="{StaticResource AccentBrush}" />
+    <Setter Property="BorderBrush" Value="{StaticResource AccentPressedBrush}" />
+    <Setter Property="Foreground" Value="#17120F" />
+  </Style>
+
+  <Style Selector="Button.navi-action.accent-action:pointerover">
+    <Setter Property="Background" Value="#FFA13D" />
+    <Setter Property="BorderBrush" Value="#FFC277" />
+  </Style>
+
+  <Style Selector="Button.navi-action.accent-action:pressed">
+    <Setter Property="Background" Value="{StaticResource AccentPressedBrush}" />
+    <Setter Property="BorderBrush" Value="{StaticResource AccentPressedBrush}" />
+  </Style>
+
+  <Style Selector="Button.navi-outline-action:pointerover Path">
+    <Setter Property="Stroke" Value="{StaticResource AccentBrush}" />
+  </Style>
+
+  <Style Selector="TextBlock.navi-caption">
+    <Setter Property="FontSize" Value="10" />
+    <Setter Property="LetterSpacing" Value="2.2" />
+  </Style>
+
+  <Style Selector="Border.quick-nav">
+    <Setter Property="Padding" Value="3" />
+    <Setter Property="CornerRadius" Value="12" />
+    <Setter Property="BorderBrush" Value="#947B6257" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Background" Value="{StaticResource GlassControlBrush}" />
+    <Setter Property="BoxShadow" Value="0 5 15 0 #70000000, 0 -1 3 0 #22FFFFFF" />
+  </Style>
+
+  <Style Selector="Button.history-button">
+    <Setter Property="Width" Value="31" />
+    <Setter Property="Height" Value="28" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="FontSize" Value="18" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="CornerRadius" Value="7" />
+  </Style>
+
+  <Style Selector="Button.history-button:disabled">
+    <Setter Property="Opacity" Value="0.35" />
+  </Style>
+
+  <Style Selector="Button.history-button:pointerover">
+    <Setter Property="Background" Value="#39291D" />
+    <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
+  </Style>
+
+  <Style Selector="Button.nav-button">
+    <Setter Property="HorizontalContentAlignment" Value="Left" />
+    <Setter Property="Background" Value="{StaticResource GlassControlBrush}" />
+    <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+    <Setter Property="Padding" Value="14,11" />
+    <Setter Property="CornerRadius" Value="10" />
+    <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}" />
+  </Style>
+
+  <Style Selector="Button.nav-button:pointerover">
+    <Setter Property="Background" Value="#302B26" />
+  </Style>
+
+  <Style Selector="Button.nav-button.selected">
+    <Setter Property="Background" Value="{StaticResource GlassSelectedBrush}" />
+    <Setter Property="BorderBrush" Value="#905A2B" />
+    <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
+  </Style>
+
+  <Style Selector="Button.card-icon-button">
+    <Setter Property="Width" Value="40" />
+    <Setter Property="Height" Value="40" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="CornerRadius" Value="9" />
+    <Setter Property="Background" Value="#252321" />
+    <Setter Property="BorderBrush" Value="#38332E" />
+    <Setter Property="BorderThickness" Value="1" />
+  </Style>
+
+  <Style Selector="Button.card-icon-button:disabled">
+    <Setter Property="Background" Value="#252321" />
+    <Setter Property="BorderBrush" Value="#38332E" />
+    <Setter Property="Opacity" Value="0.8" />
+  </Style>
+
+  <Style Selector="Button.card-icon-button:pointerover Path">
+    <Setter Property="Stroke" Value="{StaticResource AccentBrush}" />
+  </Style>
+
+  <Style Selector="Button.mod-library-entry-button">
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="Margin" Value="0" />
+  </Style>
+  <Style Selector="Window.dynamic-push-disabled Button.mod-library-entry-button">
+    <Setter Property="Margin" Value="0" />
+  </Style>
+  <Style Selector="Border.mod-library-entry-shell">
+    <Setter Property="Width" Value="50" />
+    <Setter Property="Height" Value="36" />
+    <Setter Property="CornerRadius" Value="9" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="HorizontalAlignment" Value="Center" />
+    <Setter Property="ClipToBounds" Value="False" />
+    <Setter Property="Transitions">
+      <Transitions>
+        <BrushTransition Property="Background" Duration="0:0:0.18" />
+        <BrushTransition Property="BorderBrush" Duration="0:0:0.18" />
+      </Transitions>
+    </Setter>
+  </Style>
+  <Style Selector="Border.mod-library-entry-enabled">
+    <Setter Property="Background">
+      <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,100%">
+        <GradientStop Color="#49301D" Offset="0" />
+        <GradientStop Color="#25170E" Offset="1" />
+      </LinearGradientBrush>
+    </Setter>
+    <Setter Property="BorderBrush" Value="#D97920" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="BoxShadow" Value="0 0 10 1 #A0F58B29, 0 0 3 0 #D0FFB067" />
+  </Style>
+  <Style Selector="Border.mod-library-entry-enabled:pointerover">
+    <Setter Property="Background">
+      <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,100%">
+        <GradientStop Color="#66401F" Offset="0" />
+        <GradientStop Color="#35200F" Offset="1" />
+      </LinearGradientBrush>
+    </Setter>
+    <Setter Property="BorderBrush" Value="#FFAA5A" />
+    <Setter Property="BoxShadow" Value="0 0 16 2 #C0F58B29, 0 0 5 1 #E0FFB067" />
+  </Style>
+  <Style Selector="Border.mod-library-entry-disabled">
+    <Setter Property="Background">
+      <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,100%">
+        <GradientStop Color="#303030" Offset="0" />
+        <GradientStop Color="#1A1A1A" Offset="1" />
+      </LinearGradientBrush>
+    </Setter>
+    <Setter Property="BorderBrush" Value="#555555" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Opacity" Value="0.82" />
+    <Setter Property="BoxShadow" Value="0 0 7 1 #40282828" />
+  </Style>
+  <Style Selector="Window.soft-shadow-disabled Border.mod-library-entry-shell">
+    <Setter Property="BoxShadow" Value="0 0 0 0 #00000000" />
+  </Style>
+  <Style Selector="Window.animations-disabled Border.mod-library-entry-shell">
+    <Setter Property="Transitions">
+      <Transitions />
+    </Setter>
+  </Style>
+
+  <Style Selector="Button.game-add-button">
+    <Setter Property="Width" Value="150" />
+    <Setter Property="Height" Value="38" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="Background">
+      <LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%">
+        <GradientStop Color="#B64108" Offset="0" />
+        <GradientStop Color="#E75B05" Offset="0.5" />
+        <GradientStop Color="#FF8700" Offset="0.86" />
+        <GradientStop Color="#FFB629" Offset="1" />
+      </LinearGradientBrush>
+    </Setter>
+    <Setter Property="Foreground" Value="#17120F" />
+    <Setter Property="BorderBrush" Value="#FF9C39" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Border Background="{TemplateBinding Background}"
+                BorderBrush="{TemplateBinding BorderBrush}"
+                BorderThickness="{TemplateBinding BorderThickness}"
+                CornerRadius="{TemplateBinding CornerRadius}"
+                BoxShadow="0 0 7 1 #B0FF780C, 0 3 6 0 #90200A00">
+          <Grid>
+            <Border Height="5" Margin="3,2,3,0"
+                    VerticalAlignment="Top" CornerRadius="5"
+                    Background="#55FFBE78" />
+            <Border Height="1" Width="13" Margin="5,3,0,0"
+                    HorizontalAlignment="Left" VerticalAlignment="Top"
+                    CornerRadius="1" Background="#FFFFE3BA" />
+            <ContentPresenter Content="{TemplateBinding Content}"
+                              HorizontalAlignment="Center" VerticalAlignment="Center" />
+          </Grid>
+        </Border>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+
+  <Style Selector="Button.game-add-button:pointerover">
+    <Setter Property="Background" Value="#D96814" />
+    <Setter Property="BorderBrush" Value="#FFB052" />
+  </Style>
+
+  <Style Selector="Button.game-add-button:pressed">
+    <Setter Property="Background" Value="#B74E0A" />
+    <Setter Property="BorderBrush" Value="#FF9A32" />
+  </Style>
+
+  <Style Selector="Button.mod-reverify-button">
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="CornerRadius" Value="9" />
+    <Setter Property="Background">
+      <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,100%">
+        <GradientStop Color="#9C5F34" Offset="0" />
+        <GradientStop Color="#4D2810" Offset="1" />
+      </LinearGradientBrush>
+    </Setter>
+    <Setter Property="Foreground" Value="#FFFFFF" />
+    <Setter Property="BorderBrush" Value="#FFC080" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Margin" Value="0" />
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Border Background="{TemplateBinding Background}"
+                BorderBrush="{TemplateBinding BorderBrush}"
+                BorderThickness="{TemplateBinding BorderThickness}"
+                CornerRadius="{TemplateBinding CornerRadius}"
+                ClipToBounds="False"
+                BoxShadow="0 0 12 1 #A0FF8A24, 0 0 4 0 #E0FFB067">
+          <ContentPresenter Content="{TemplateBinding Content}"
+                            HorizontalAlignment="Center" VerticalAlignment="Center" />
+        </Border>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style Selector="Button.mod-reverify-button:pointerover">
+    <Setter Property="BorderBrush" Value="#FFD09C" />
+  </Style>
+  <Style Selector="Button.mod-reverify-button:pressed">
+    <Setter Property="BorderBrush" Value="#FFC080" />
+  </Style>
+  <Style Selector="Border.mod-reverify-label">
+    <Setter Property="Width" Value="0" />
+    <Setter Property="Height" Value="30" />
+    <Setter Property="Opacity" Value="0" />
+    <Setter Property="HorizontalAlignment" Value="Left" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="Margin" Value="34,0,0,0" />
+    <Setter Property="CornerRadius" Value="0,9,9,0" />
+    <Setter Property="Background" Value="#F02A1D11" />
+    <Setter Property="BorderBrush" Value="#FF9A36" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="BoxShadow" Value="0 0 8 1 #70FF8A24" />
+  </Style>
+  <Style Selector="Grid.mod-reverify-host:pointerover Border.mod-reverify-label">
+    <Setter Property="Width" Value="92" />
+    <Setter Property="Opacity" Value="1" />
+  </Style>
+  <Style Selector="Grid.mod-reverify-host Border.mod-reverify-label">
+    <Setter Property="Transitions">
+      <Transitions>
+        <DoubleTransition Property="Width" Duration="0:0:0.25" Easing="CubicEaseOut" />
+        <DoubleTransition Property="Opacity" Duration="0:0:0.18" />
+      </Transitions>
+    </Setter>
+  </Style>
+  <Style Selector="Window.animations-disabled Grid.mod-reverify-host Border.mod-reverify-label">
+    <Setter Property="Transitions"><Transitions /></Setter>
+  </Style>
+
+  <Style Selector="Button.blue-action">
+    <Setter Property="Background" Value="{StaticResource ActionBlueBrush}" />
+    <Setter Property="BorderBrush" Value="{StaticResource ActionBluePressedBrush}" />
+    <Setter Property="Foreground" Value="#FFFFFF" />
+  </Style>
+
+  <Style Selector="Button.blue-action:pointerover">
+    <Setter Property="Background" Value="#4699EA" />
+    <Setter Property="BorderBrush" Value="#72B6FF" />
+  </Style>
+
+  <Style Selector="Button.blue-action:pressed">
+    <Setter Property="Background" Value="{StaticResource ActionBluePressedBrush}" />
+    <Setter Property="BorderBrush" Value="{StaticResource ActionBluePressedBrush}" />
+  </Style>
+
+  <Style Selector="Button.back-action">
+    <Setter Property="Background" Value="{StaticResource ActionRedBrush}" />
+    <Setter Property="BorderBrush" Value="{StaticResource ActionRedPressedBrush}" />
+    <Setter Property="Foreground" Value="#FFFFFF" />
+  </Style>
+
+  <Style Selector="Button.back-action:pointerover">
+    <Setter Property="Background" Value="#DA5D60" />
+    <Setter Property="BorderBrush" Value="#EB777B" />
+  </Style>
+
+  <Style Selector="Button.back-action:pressed">
+    <Setter Property="Background" Value="{StaticResource ActionRedPressedBrush}" />
+    <Setter Property="BorderBrush" Value="{StaticResource ActionRedPressedBrush}" />
+  </Style>
+
+  <Style Selector="Button.destructive-action">
+    <Setter Property="Background" Value="#A83F43" />
+    <Setter Property="BorderBrush" Value="#842F33" />
+    <Setter Property="Foreground" Value="#FFFFFF" />
+  </Style>
+
+  <Style Selector="Button.destructive-action:pointerover">
+    <Setter Property="Background" Value="#BF5054" />
+    <Setter Property="BorderBrush" Value="#D36B6F" />
+  </Style>
+
+  <Style Selector="Button.destructive-action:pressed">
+    <Setter Property="Background" Value="#842F33" />
+    <Setter Property="BorderBrush" Value="#842F33" />
+  </Style>
+
+  <Style Selector="Button.engine-button">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="MinWidth" Value="0" />
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="CornerRadius" Value="56" />
+  </Style>
+
+  <Style Selector="Button.engine-button:pointerover">
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+
+  <Style Selector="controls|ScanPreviewRing">
+    <Setter Property="Width" Value="52" />
+    <Setter Property="Height" Value="52" />
+    <Setter Property="GlowOpacity" Value="0.35" />
+    <Setter Property="Transitions">
+      <Transitions>
+        <DoubleTransition Property="Width" Duration="0:0:0.22" />
+        <DoubleTransition Property="Height" Duration="0:0:0.22" />
+        <DoubleTransition Property="GlowOpacity" Duration="0:0:0.35" />
+      </Transitions>
+    </Setter>
+  </Style>
+  <Style Selector="Border.scan-preview-ring:pointerover controls|ScanPreviewRing">
+    <Setter Property="Width" Value="58" />
+    <Setter Property="Height" Value="58" />
+  </Style>
+  <Style Selector="Border.scan-preview-ring.halo-enabled:pointerover controls|ScanPreviewRing">
+    <Setter Property="GlowOpacity" Value="1" />
+  </Style>
+  <Style Selector="Border.scan-preview-panel">
+    <Setter Property="Background" Value="#45100F10" />
+  </Style>
+  <Style Selector="Border.scan-preview-ring Ellipse.scan-preview-halo">
+    <Setter Property="Opacity" Value="0" />
+  </Style>
+  <Style Selector="Border.scan-preview-ring:pointerover Ellipse.scan-preview-halo">
+    <Setter Property="Opacity" Value="0.78" />
+  </Style>
+  <Style Selector="Window.animations-disabled controls|ScanPreviewRing">
+    <Setter Property="Transitions"><Transitions /></Setter>
+  </Style>
+
+  <Style Selector="Border.game-card">
+    <Setter Property="Background" Value="{StaticResource CardSurfaceBrush}" />
+    <Setter Property="BorderBrush" Value="#493F35" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="15" />
+    <Setter Property="Padding" Value="9" />
+    <Setter Property="BoxShadow" Value="0 5 18 0 #26000000" />
+    <Setter Property="Transitions">
+      <Transitions>
+        <BrushTransition Property="Background" Duration="0:0:0.18" />
+        <BrushTransition Property="BorderBrush" Duration="0:0:0.18" />
+        <DoubleTransition Property="Opacity" Duration="0:0:0.2" />
+      </Transitions>
+    </Setter>
+  </Style>
+
+  <Style Selector="Border.game-card:pointerover">
+    <Setter Property="Background" Value="#F022201D" />
+    <Setter Property="BorderBrush" Value="#F58B29" />
+    <Setter Property="BoxShadow" Value="0 0 18 2 #A0F26E16, 0 0 5 1 #A0FF9A3D" />
+  </Style>
+
+  <Style Selector="Border.game-icon-glow">
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="BoxShadow" Value="0 0 0 0 #00000000" />
+    <Setter Property="Transitions">
+      <Transitions>
+        <BrushTransition Property="BorderBrush" Duration="0:0:0.18" />
+      </Transitions>
+    </Setter>
+  </Style>
+  <Style Selector="Window.animations-disabled Border.game-icon-glow">
+    <Setter Property="Transitions">
+      <Transitions />
+    </Setter>
+  </Style>
+  <Style Selector="Border.game-card:pointerover Border.game-icon-glow">
+    <Setter Property="BorderBrush" Value="#F58B29" />
+    <Setter Property="BoxShadow" Value="0 0 10 1 #A0F26E16, 0 0 3 0 #A0FF9A3D" />
+  </Style>
+  <Style Selector="Border.game-card.focused Border.game-icon-glow">
+    <Setter Property="BorderBrush" Value="#F58B29" />
+    <Setter Property="BoxShadow" Value="0 0 10 1 #A0F26E16, 0 0 3 0 #A0FF9A3D" />
+  </Style>
+  <Style Selector="Window.soft-shadow-disabled Border.game-card:pointerover Border.game-icon-glow">
+    <Setter Property="BoxShadow" Value="0 0 0 0 #00000000" />
+  </Style>
+  <Style Selector="Window.soft-shadow-disabled Border.game-card.focused Border.game-icon-glow">
+    <Setter Property="BoxShadow" Value="0 0 0 0 #00000000" />
+  </Style>
+
+  <Style Selector="Border.game-card.focused">
+    <Setter Property="Background" Value="#F022201D" />
+    <Setter Property="BorderBrush" Value="#F58B29" />
+    <Setter Property="BoxShadow" Value="0 0 24 2 #604C2A12" />
+  </Style>
+
+  <Style Selector="Window.soft-shadow-disabled Border.game-card:pointerover">
+    <Setter Property="BoxShadow" Value="0 0 0 0 #00000000" />
+  </Style>
+
+  <Style Selector="Window.soft-shadow-disabled Border.game-card.focused">
+    <Setter Property="BoxShadow" Value="0 0 0 0 #00000000" />
+  </Style>
+
+  <Style Selector="Border.game-options-menu">
+    <Setter Property="Padding" Value="7" />
+    <Setter Property="CornerRadius" Value="13" />
+    <Setter Property="BorderBrush" Value="#F26E16" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Background" Value="#F0211F1D" />
+    <Setter Property="BoxShadow" Value="0 8 24 1 #60000000, 0 0 18 2 #A0F26E16, 0 0 5 1 #A0FF9A3D" />
+  </Style>
+
+  <Style Selector="Button.game-option-item">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="Padding" Value="11,8" />
+    <Setter Property="HorizontalContentAlignment" Value="Left" />
+    <Setter Property="MinWidth" Value="208" />
+    <Setter Property="FontSize" Value="11" />
+  </Style>
+
+  <Style Selector="Button.game-option-item:pointerover">
+    <Setter Property="Background" Value="#352A241E" />
+    <Setter Property="BorderBrush" Value="#594A3B" />
+  </Style>
+
+  <Style Selector="Button.game-option-item.destructive-option:pointerover">
+    <Setter Property="Background" Value="#35A93A3D" />
+    <Setter Property="BorderBrush" Value="#7E4143" />
+  </Style>
+
+  <Style Selector="TextBlock.engine-caption">
+    <Setter Property="FontSize" Value="9" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="LetterSpacing" Value="2.2" />
+  </Style>
+
+  <Style Selector="Border.settings-card">
+    <Setter Property="Background" Value="{StaticResource GlassSurfaceBrush}" />
+    <Setter Property="BorderBrush" Value="#786A5147" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="18" />
+    <Setter Property="Padding" Value="22" />
+  </Style>
+
+  <Style Selector="Border.settings-tabs">
+    <Setter Property="Padding" Value="6" />
+    <Setter Property="CornerRadius" Value="13" />
+    <Setter Property="Background" Value="#481A1513" />
+  </Style>
+
+  <Style Selector="Border.settings-tile">
+    <Setter Property="Background" Value="{StaticResource GlassControlBrush}" />
+    <Setter Property="BorderBrush" Value="#8068544A" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="13" />
+    <Setter Property="Padding" Value="15" />
+    <Setter Property="BoxShadow" Value="0 4 15 0 #40000000, 0 -1 2 0 #1CFFFFFF" />
+  </Style>
+
+  <Style Selector="Window.soft-shadow-disabled Border.settings-tile">
+    <Setter Property="BoxShadow" Value="0 0 0 0 #00000000" />
+  </Style>
+
+  <Style Selector="ToggleSwitch">
+    <Setter Property="OnContent" Value="" />
+    <Setter Property="OffContent" Value="" />
+  </Style>
+
+  <Style Selector="Border.modal-surface">
+    <Setter Property="Background" Value="#FA242321" />
+    <Setter Property="BorderBrush" Value="#B56B38" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="21" />
+    <Setter Property="Padding" Value="28" />
+    <Setter Property="BoxShadow" Value="0 18 42 3 #70000000, 0 0 22 3 #C0F26E16, 0 0 7 1 #E0FF9A3D" />
+  </Style>
+
+  <Style Selector="Border.modal-surface.drop-active">
+    <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+    <Setter Property="BoxShadow" Value="0 0 28 4 #805C3515" />
+  </Style>
+
+  <Style Selector="Window.soft-shadow-disabled Border.modal-surface">
+    <Setter Property="BoxShadow" Value="0 0 0 0 #00000000" />
+  </Style>
+
+  <Style Selector="TextBox">
+    <Setter Property="Background" Value="{StaticResource FieldBrush}" />
+    <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+    <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}" />
+    <Setter Property="CornerRadius" Value="10" />
+    <Setter Property="Padding" Value="12,10" />
+    <Setter Property="MinHeight" Value="40" />
+  </Style>
+
+  <Style Selector="TextBox:focus">
+    <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+  </Style>
+  <Style Selector="CheckBox">
+    <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+  </Style>
+
+  <Style Selector="Button.drop-zone">
+    <Setter Property="Background" Value="#1825221F" />
+    <Setter Property="BorderBrush" Value="#A6652E" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="16" />
+    <Setter Property="Padding" Value="16" />
+    <Setter Property="MinHeight" Value="180" />
+  </Style>
+
+  <Style Selector="Button.drop-zone:pointerover">
+    <Setter Property="Background" Value="#3825221F" />
+    <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+  </Style>
+
+  <Style Selector="Button.drop-zone.drop-active">
+    <Setter Property="Background" Value="#452B241C" />
+    <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+  </Style>
+
+  <Style Selector="Button.platform-picker">
+    <Setter Property="Background" Value="{StaticResource FieldBrush}" />
+    <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}" />
+    <Setter Property="Padding" Value="12,9" />
+    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+  </Style>
+
+  <Style Selector="Button.platform-option">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="HorizontalContentAlignment" Value="Left" />
+    <Setter Property="Padding" Value="10,8" />
+  </Style>
+
+  <Style Selector="Button.platform-option:pointerover">
+    <Setter Property="Background" Value="{StaticResource PanelRaisedBrush}" />
+  </Style>
+
+  <Style Selector="Button.catalog-suggestion-row">
+    <Setter Property="Padding" Value="6" />
+    <Setter Property="Margin" Value="0,1" />
+    <Setter Property="MinHeight" Value="48" />
+    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="8" />
+  </Style>
+
+  <Style Selector="Button.catalog-suggestion-row:pointerover">
+    <Setter Property="Background" Value="#332A211A" />
+    <Setter Property="BorderBrush" Value="#594C40" />
+  </Style>
+
+  <Style Selector="Button.catalog-suggestion-row.selected">
+    <Setter Property="Background" Value="#70391F0D" />
+    <Setter Property="BorderBrush" Value="#F58B29" />
+    <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+  </Style>
+
+  <Style Selector="Button.catalog-suggestion-row:pressed">
+    <Setter Property="Margin" Value="0,3,0,0" />
+    <Setter Property="Background" Value="#342A211A" />
+  </Style>
+
+  <Style Selector="TextBox.glass-search">
+    <Setter Property="Background" Value="#A6141517" />
+    <Setter Property="BorderBrush" Value="#6B5B4D" />
+  </Style>
+
+  <Style Selector="Border.filter-badge">
+    <Setter Property="Background" Value="#A61C1C1C" />
+    <Setter Property="BorderBrush" Value="#5A5149" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="9" />
+  </Style>
+
+  <Style Selector="Border.mod-card">
+    <Setter Property="Padding" Value="0" />
+  </Style>
+
+  <Style Selector="Button.mod-status">
+    <Setter Property="MinWidth" Value="126" />
+    <Setter Property="Height" Value="32" />
+    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="FontSize" Value="9" />
+    <Setter Property="FontWeight" Value="Bold" />
+    <Setter Property="Background" Value="#3A2A1D" />
+    <Setter Property="Foreground" Value="#FFAB61" />
+    <Setter Property="BorderBrush" Value="#F58B29" />
+    <Setter Property="BorderThickness" Value="1" />
+  </Style>
+
+  <Style Selector="Button.mod-status.active-game">
+    <Setter Property="Background" Value="#183D2A" />
+    <Setter Property="Foreground" Value="#55DC85" />
+    <Setter Property="BorderBrush" Value="#55DC85" />
+  </Style>
+
+  <Style Selector="Border.mod-state-indicator">
+    <Setter Property="Width" Value="46" />
+    <Setter Property="Height" Value="32" />
+    <Setter Property="Margin" Value="0,0,0,4" />
+    <Setter Property="CornerRadius" Value="9" />
+    <Setter Property="BorderThickness" Value="1" />
+  </Style>
+  <Style Selector="Border.mod-status-label">
+    <Setter Property="Width" Value="0" />
+    <Setter Property="Height" Value="30" />
+    <Setter Property="HorizontalAlignment" Value="Right" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="Margin" Value="0,0,34,4" />
+    <Setter Property="CornerRadius" Value="9,0,0,9" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Opacity" Value="0" />
+    <Setter Property="Background" Value="#F017212E" />
+    <Setter Property="Transitions">
+      <Transitions>
+        <DoubleTransition Property="Width" Duration="0:0:0.25" Easing="CubicEaseOut" />
+        <DoubleTransition Property="Opacity" Duration="0:0:0.18" />
+      </Transitions>
+    </Setter>
+  </Style>
+  <Style Selector="Grid.mod-state-host:pointerover Border.mod-status-label">
+    <Setter Property="Width" Value="166" />
+    <Setter Property="Opacity" Value="1" />
+  </Style>
+  <Style Selector="Border.mod-status-label.active">
+    <Setter Property="BorderBrush" Value="#55AEFF" />
+    <Setter Property="BoxShadow" Value="0 0 12 1 #8035A7FF" />
+  </Style>
+  <Style Selector="Border.mod-status-label.running">
+    <Setter Property="BorderBrush" Value="#55DC85" />
+    <Setter Property="BoxShadow" Value="0 0 12 1 #8040E980" />
+  </Style>
+  <Style Selector="Border.mod-status-label.inactive">
+    <Setter Property="BorderBrush" Value="#FFD84A" />
+    <Setter Property="BoxShadow" Value="0 0 12 1 #80FFCB32" />
+  </Style>
+  <Style Selector="Border.mod-status-label.error, Border.mod-status-label.disabled">
+    <Setter Property="BorderBrush" Value="#FF6B6B" />
+    <Setter Property="BoxShadow" Value="0 0 12 1 #80FF505C" />
+  </Style>
+  <Style Selector="Window.animations-disabled Border.mod-status-label">
+    <Setter Property="Transitions">
+      <Transitions />
+    </Setter>
+  </Style>
+  <Style Selector="Window.dynamic-push-disabled Border.mod-status-label">
+    <Setter Property="Margin" Value="0,0,34,0" />
+  </Style>
+  <Style Selector="Window.soft-shadow-disabled Border.mod-status-label">
+    <Setter Property="BoxShadow" Value="0 0 0 0 #00000000" />
+  </Style>
+  <Style Selector="Window.dynamic-push-disabled Border.mod-state-indicator">
+    <Setter Property="Margin" Value="0" />
+  </Style>
+  <Style Selector="Border.mod-state-active">
+    <Setter Property="Background">
+      <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,100%">
+        <GradientStop Color="#345F9C" Offset="0" />
+        <GradientStop Color="#10284D" Offset="1" />
+      </LinearGradientBrush>
+    </Setter>
+    <Setter Property="BorderBrush" Value="#80C8FF" />
+    <Setter Property="BoxShadow" Value="0 0 12 1 #A035A7FF, 0 0 4 0 #E080C8FF" />
+  </Style>
+  <Style Selector="Border.mod-state-running">
+    <Setter Property="Background">
+      <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,100%">
+        <GradientStop Color="#28744B" Offset="0" />
+        <GradientStop Color="#103C29" Offset="1" />
+      </LinearGradientBrush>
+    </Setter>
+    <Setter Property="BorderBrush" Value="#83F5AC" />
+    <Setter Property="BoxShadow" Value="0 0 12 1 #A040E980, 0 0 4 0 #E083F5AC" />
+  </Style>
+  <Style Selector="Border.mod-state-inactive">
+    <Setter Property="Background">
+      <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,100%">
+        <GradientStop Color="#806525" Offset="0" />
+        <GradientStop Color="#443410" Offset="1" />
+      </LinearGradientBrush>
+    </Setter>
+    <Setter Property="BorderBrush" Value="#FFE779" />
+    <Setter Property="BoxShadow" Value="0 0 12 1 #A0FFCB32, 0 0 4 0 #E0FFE779" />
+  </Style>
+  <Style Selector="Border.mod-state-error">
+    <Setter Property="Background">
+      <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,100%">
+        <GradientStop Color="#863943" Offset="0" />
+        <GradientStop Color="#4A1922" Offset="1" />
+      </LinearGradientBrush>
+    </Setter>
+    <Setter Property="BorderBrush" Value="#FF888C" />
+    <Setter Property="BoxShadow" Value="0 0 12 1 #A0FF505C, 0 0 4 0 #E0FF888C" />
+  </Style>
+  <Style Selector="Border.mod-state-active:pointerover">
+    <Setter Property="BoxShadow" Value="0 0 18 2 #C035A7FF, 0 0 6 1 #F080C8FF" />
+  </Style>
+  <Style Selector="Border.mod-state-running:pointerover">
+    <Setter Property="BoxShadow" Value="0 0 18 2 #C040E980, 0 0 6 1 #F083F5AC" />
+  </Style>
+  <Style Selector="Border.mod-state-inactive:pointerover">
+    <Setter Property="BoxShadow" Value="0 0 18 2 #C0FFCB32, 0 0 6 1 #F0FFE779" />
+  </Style>
+  <Style Selector="Border.mod-state-error:pointerover">
+    <Setter Property="BoxShadow" Value="0 0 18 2 #C0FF505C, 0 0 6 1 #F0FF888C" />
+  </Style>
+  <Style Selector="Window.soft-shadow-disabled Border.mod-state-indicator">
+    <Setter Property="BoxShadow" Value="0 0 0 0 #00000000" />
+  </Style>
+  <Style Selector="Window.soft-shadow-disabled Border.mod-state-indicator:pointerover">
+    <Setter Property="BoxShadow" Value="0 0 0 0 #00000000" />
+  </Style>
+</Styles>

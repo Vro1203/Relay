@@ -1,0 +1,661 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:Relay.App.ViewModels"
+        xmlns:views="using:Relay.App.Views"
+        xmlns:controls="using:Relay.App.Controls"
+        x:Class="Relay.App.Views.MainWindow"
+        x:DataType="vm:MainWindowViewModel"
+        Width="1080" Height="720" MinWidth="760" MinHeight="560"
+        Icon="avares://Relay.App/Assets/relay-icon.png"
+        SystemDecorations="None" CanResize="True"
+        Background="Transparent" TransparencyLevelHint="Transparent"
+        Classes.dynamic-push-disabled="{Binding IsDynamicPushDisabled}"
+        Classes.animations-disabled="{Binding IsAnimationsDisabled}"
+        Classes.soft-shadow-disabled="{Binding IsSoftShadowDisabled}"
+        Title="Relay">
+  <Grid Background="Transparent">
+    <Border Classes="app-shell" Margin="7" ClipToBounds="True">
+      <Grid ClipToBounds="True">
+          <Grid IsHitTestVisible="False" ClipToBounds="True">
+            <Grid.Effect>
+              <BlurEffect Radius="{Binding AmbientBlurRadius}" />
+            </Grid.Effect>
+            <Border Classes="app-backdrop" />
+            <Image Classes="ambient-cloud-texture" Source="avares://Relay.App/Assets/Backgrounds/storm.png"
+                   Stretch="UniformToFill" Margin="-45" UseLayoutRounding="True">
+              <Image.RenderTransform><TranslateTransform /></Image.RenderTransform>
+            </Image>
+            <Border Classes="ambient-cloud ambient-cloud-two" Width="560" Height="210"
+                    HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-20,100,0">
+              <Border.RenderTransform><TranslateTransform /></Border.RenderTransform>
+              <Border.Background>
+                <RadialGradientBrush>
+                  <GradientStop Color="#81C34608" Offset="0" />
+                  <GradientStop Color="#343B1003" Offset="0.42" />
+                  <GradientStop Color="#003B1003" Offset="1" />
+                </RadialGradientBrush>
+              </Border.Background>
+            </Border>
+            <Border Classes="ambient-cloud ambient-cloud-one" Width="850" Height="360"
+                    HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,-260,-130">
+              <Border.RenderTransform><TranslateTransform /></Border.RenderTransform>
+              <Border.Background>
+                <RadialGradientBrush>
+                  <GradientStop Color="#96552408" Offset="0" />
+                  <GradientStop Color="#492E1006" Offset="0.45" />
+                  <GradientStop Color="#002E1006" Offset="1" />
+                </RadialGradientBrush>
+              </Border.Background>
+            </Border>
+            <Border Classes="ambient-ribbon ambient-ribbon-one" Height="300"
+                    VerticalAlignment="Center" Margin="-160,75,-160,0">
+              <Border.RenderTransform><TranslateTransform /></Border.RenderTransform>
+              <Grid>
+                <Path Data="M0,190 C260,255 340,120 560,165 C820,220 920,10 1320,40"
+                      Stroke="#E3F05208" StrokeThickness="16" Stretch="Fill" Opacity="0.65">
+                  <Path.Effect><BlurEffect Radius="22" /></Path.Effect>
+                </Path>
+                <Path Data="M0,190 C260,255 340,120 560,165 C820,220 920,10 1320,40"
+                      StrokeThickness="2" Stretch="Fill">
+                  <Path.Stroke>
+                    <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,0%">
+                      <GradientStop Color="#00FF6309" Offset="0" />
+                      <GradientStop Color="#8FF26C13" Offset="0.25" />
+                      <GradientStop Color="#FFFFAD4C" Offset="0.65" />
+                      <GradientStop Color="#70F05B0A" Offset="1" />
+                    </LinearGradientBrush>
+                  </Path.Stroke>
+                </Path>
+                <Path Data="M0,230 C250,255 400,200 575,180 C850,140 1020,0 1320,20"
+                      Stroke="#93E4540A" StrokeThickness="1" Stretch="Fill" Opacity="0.6" />
+              </Grid>
+            </Border>
+            <Border Classes="ambient-ribbon ambient-ribbon-two" Height="145"
+                    VerticalAlignment="Bottom" Margin="-130,0,-130,-48">
+              <Border.RenderTransform><TranslateTransform /></Border.RenderTransform>
+              <Grid>
+                <Path Data="M0,105 C190,20 370,5 600,60 C850,120 1050,100 1320,55"
+                      Stroke="#CCEF5209" StrokeThickness="13" Stretch="Fill" Opacity="0.65">
+                  <Path.Effect><BlurEffect Radius="20" /></Path.Effect>
+                </Path>
+                <Path Data="M0,105 C190,20 370,5 600,60 C850,120 1050,100 1320,55"
+                      Stroke="#D5FF8C32" StrokeThickness="1.5" Stretch="Fill" />
+              </Grid>
+            </Border>
+            <Canvas Classes="ambient-particles" IsHitTestVisible="False"
+                    HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+              <Ellipse Canvas.Left="115" Canvas.Top="195" Width="3" Height="3" Fill="#72F58B29" />
+              <Ellipse Canvas.Left="290" Canvas.Top="405" Width="2" Height="2" Fill="#62FFAB61" />
+              <Ellipse Canvas.Left="470" Canvas.Top="120" Width="2" Height="2" Fill="#55F58B29" />
+              <Ellipse Canvas.Left="690" Canvas.Top="505" Width="3" Height="3" Fill="#55F58B29" />
+              <Ellipse Canvas.Left="850" Canvas.Top="240" Width="2" Height="2" Fill="#72FFAB61" />
+              <Ellipse Canvas.Left="975" Canvas.Top="430" Width="2" Height="2" Fill="#55F58B29" />
+            </Canvas>
+          </Grid>
+
+        <Grid>
+        <Grid Classes="game-artwork" Height="400" VerticalAlignment="Top"
+              Opacity="{Binding GameArtworkOpacity}" IsHitTestVisible="False">
+          <Grid.Effect><BlurEffect Radius="{Binding AmbientBlurRadius}" /></Grid.Effect>
+          <Grid.OpacityMask>
+            <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,0%">
+              <GradientStop Color="Transparent" Offset="0" />
+              <GradientStop Color="White" Offset="0.13" />
+              <GradientStop Color="White" Offset="0.87" />
+              <GradientStop Color="Transparent" Offset="1" />
+            </LinearGradientBrush>
+          </Grid.OpacityMask>
+          <Grid>
+            <Grid.OpacityMask>
+              <LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%">
+                <GradientStop Color="White" Offset="0" />
+                <GradientStop Color="White" Offset="0.45" />
+                <GradientStop Color="Transparent" Offset="1" />
+              </LinearGradientBrush>
+            </Grid.OpacityMask>
+            <Image Source="{Binding GameArtworkImage}" Stretch="UniformToFill">
+              <Image.Effect><BlurEffect Radius="16" /></Image.Effect>
+            </Image>
+            <Grid>
+              <Grid.OpacityMask>
+                <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,0%">
+                  <GradientStop Color="Transparent" Offset="0" />
+                  <GradientStop Color="White" Offset="0.22" />
+                  <GradientStop Color="White" Offset="0.78" />
+                  <GradientStop Color="Transparent" Offset="1" />
+                </LinearGradientBrush>
+              </Grid.OpacityMask>
+              <Grid>
+                <Grid.OpacityMask>
+                  <LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%">
+                    <GradientStop Color="White" Offset="0" />
+                    <GradientStop Color="White" Offset="0.40" />
+                    <GradientStop Color="Transparent" Offset="0.95" />
+                  </LinearGradientBrush>
+                </Grid.OpacityMask>
+                <Image Source="{Binding GameArtworkImage}" Stretch="UniformToFill" />
+              </Grid>
+            </Grid>
+            <Border Background="#73000000" />
+          </Grid>
+        </Grid>
+        <Grid Height="30" VerticalAlignment="Top" ZIndex="1">
+          <Border Background="Transparent" PointerPressed="OnWindowChromePointerPressed" />
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top"
+                      Margin="0,3,9,0" Spacing="2">
+            <Border Classes="window-controls glass-surface">
+              <StackPanel Orientation="Horizontal" Spacing="1">
+                <Button Classes="window-caption-button" AutomationProperties.Name="Minimalizuj" Click="OnMinimizeWindow">
+                  <Canvas Width="14" Height="14">
+                    <Path Data="M3,7 L11,7" Stroke="#EEEEEE" StrokeThickness="1.3" StrokeLineCap="Round" />
+                  </Canvas>
+                </Button>
+                <Button Classes="window-caption-button" AutomationProperties.Name="Maksymalizuj lub przywróć" Click="OnToggleWindowState">
+                  <Canvas Width="14" Height="14">
+                    <Path Data="M3,3 L11,3 L11,11 L3,11 Z" Stroke="#EEEEEE" StrokeThickness="1.2" />
+                  </Canvas>
+                </Button>
+                <Button Classes="window-caption-button window-close-button" AutomationProperties.Name="Zamknij" Click="OnCloseWindow">
+                  <Canvas Width="14" Height="14">
+                    <Path Data="M4,4 L10,10 M10,4 L4,10" Stroke="#EEEEEE" StrokeThickness="1.3" StrokeLineCap="Round" />
+                  </Canvas>
+                </Button>
+              </StackPanel>
+            </Border>
+          </StackPanel>
+        </Grid>
+
+        <Grid RowDefinitions="*,Auto" Margin="20,0,20,18">
+          <Grid.Effect>
+            <BlurEffect Radius="{Binding AmbientBlurRadius}" />
+          </Grid.Effect>
+          <views:GameLibraryView Grid.Row="0" IsVisible="{Binding IsLibraryVisible}" />
+          <views:ModLibraryView Grid.Row="0" IsVisible="{Binding IsModLibraryVisible}" />
+          <views:SettingsView Grid.Row="0" Margin="0,38,0,0" IsVisible="{Binding IsSettingsVisible}" />
+        </Grid>
+
+        <Border Classes="navi-hover-overlay" Opacity="{Binding NaviOverlayOpacity}"
+                Background="#40000000" IsHitTestVisible="False">
+          <Border.Transitions>
+            <Transitions>
+              <DoubleTransition Property="Opacity" Duration="0:0:0.22" />
+            </Transitions>
+          </Border.Transitions>
+        </Border>
+
+        <Border Width="430" Height="155" HorizontalAlignment="Center" VerticalAlignment="Top"
+                Margin="0,75,0,0" Opacity="{Binding NaviOverlayOpacity}" IsHitTestVisible="False">
+          <Border.Background>
+            <RadialGradientBrush>
+              <GradientStop Color="#A0000000" Offset="0" />
+              <GradientStop Color="#40000000" Offset="0.5" />
+              <GradientStop Color="#00000000" Offset="1" />
+            </RadialGradientBrush>
+          </Border.Background>
+          <Border.Transitions>
+            <Transitions><DoubleTransition Property="Opacity" Duration="0:0:0.35" /></Transitions>
+          </Border.Transitions>
+        </Border>
+
+        <Border Width="410" Height="140" HorizontalAlignment="Center" VerticalAlignment="Top"
+                Margin="0,-40,0,0" IsHitTestVisible="False"
+                Opacity="{Binding NaviOverlayOpacity}">
+          <Border.Background>
+            <RadialGradientBrush>
+              <GradientStop Color="#66F5751B" Offset="0" />
+              <GradientStop Color="#2CF5751B" Offset="0.5" />
+              <GradientStop Color="#00F5751B" Offset="1" />
+            </RadialGradientBrush>
+          </Border.Background>
+          <Border.Transitions>
+            <Transitions><DoubleTransition Property="Opacity" Duration="0:0:0.2" /></Transitions>
+          </Border.Transitions>
+        </Border>
+
+        <Border Classes="navi-panel glass-surface"
+                  Width="320" Height="{Binding NaviPanelHeight}"
+                  HorizontalAlignment="Center" VerticalAlignment="Top"
+                  ZIndex="1"
+                  Opacity="{Binding LibraryMenuOpacity}"
+                  PointerEntered="OnNaviPointerEntered" PointerExited="OnNaviPointerExited">
+            <Border.Transitions>
+              <Transitions>
+                <DoubleTransition Property="Height" Duration="0:0:0.2" />
+                <DoubleTransition Property="Opacity" Duration="0:0:0.2" />
+              </Transitions>
+            </Border.Transitions>
+            <StackPanel HorizontalAlignment="Center" Spacing="3" Margin="10,5,10,5">
+              <TextBlock Text="N A V I" Classes="muted navi-caption" HorizontalAlignment="Center" />
+              <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="7"
+                          IsVisible="{Binding IsNaviExpanded}">
+                <Button Classes="navi-action navi-outline-action dynamic-push"
+                        AutomationProperties.Name="Biblioteka gier"
+                        Command="{Binding NavigateToLibraryCommand}">
+                  <StackPanel Spacing="2">
+                    <Viewbox Width="19" Height="19">
+                      <Canvas Width="24" Height="24">
+                        <Path Data="M4,9 L12,3 L20,9 M6,8 L6,20 L18,20 L18,8 M10,20 L10,14 L14,14 L14,20"
+                              Stroke="{StaticResource TextPrimaryBrush}" StrokeThickness="1.7" StrokeJoin="Round" StrokeLineCap="Round" />
+                      </Canvas>
+                    </Viewbox>
+                    <TextBlock Text="Biblioteka" FontSize="10" HorizontalAlignment="Center" />
+                  </StackPanel>
+                </Button>
+                <Button Classes="navi-action dynamic-push accent-action"
+                        AutomationProperties.Name="Dodaj grę"
+                        Background="{StaticResource AccentSurfaceBrush}"
+                        BorderBrush="{StaticResource AccentPressedBrush}" Foreground="#17120F"
+                        Command="{Binding OpenAddGameModalCommand}">
+                  <StackPanel Spacing="2">
+                    <Viewbox Width="19" Height="19">
+                      <Canvas Width="24" Height="24">
+                        <Path Data="M12,4 L12,20 M4,12 L20,12"
+                              Stroke="#17120F" StrokeThickness="2" StrokeLineCap="Round" />
+                      </Canvas>
+                    </Viewbox>
+                    <TextBlock Text="Dodaj" Foreground="#17120F" FontWeight="SemiBold" FontSize="10" HorizontalAlignment="Center" />
+                  </StackPanel>
+                </Button>
+                <Button Classes="navi-action navi-outline-action dynamic-push"
+                        AutomationProperties.Name="Ustawienia"
+                        Command="{Binding NavigateToSettingsCommand}">
+                  <StackPanel Spacing="2">
+                  <Viewbox Width="19" Height="19">
+                    <Canvas Width="24" Height="24">
+                      <Path Data="M10,2 L14,2 L14.7,4.5 L16.2,5.1 L18.4,3.8 L21.2,6.6 L19.9,8.8 L20.5,10.3 L23,11 L23,13 L20.5,13.7 L19.9,15.2 L21.2,17.4 L18.4,20.2 L16.2,18.9 L14.7,19.5 L14,22 L10,22 L9.3,19.5 L7.8,18.9 L5.6,20.2 L2.8,17.4 L4.1,15.2 L3.5,13.7 L1,13 L1,11 L3.5,10.3 L4.1,8.8 L2.8,6.6 L5.6,3.8 L7.8,5.1 L9.3,4.5 Z"
+                            Stroke="{StaticResource TextPrimaryBrush}" StrokeThickness="1.2" />
+                      <Ellipse Canvas.Left="8.5" Canvas.Top="8.5" Width="7" Height="7"
+                               Stroke="{StaticResource TextPrimaryBrush}" StrokeThickness="1.4" />
+                    </Canvas>
+                  </Viewbox>
+                  <TextBlock Text="Ustawienia" FontSize="10" HorizontalAlignment="Center" />
+                  </StackPanel>
+                </Button>
+              </StackPanel>
+            </StackPanel>
+        </Border>
+
+        <Grid HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="22" Height="70"
+                IsVisible="{Binding IsLibraryVisibleOrModLibrary}" Opacity="{Binding LibraryMenuOpacity}"
+                ClipToBounds="False">
+            <Grid.Effect>
+              <BlurEffect Radius="{Binding AmbientBlurRadius}" />
+            </Grid.Effect>
+            <Border Width="270" Height="62" HorizontalAlignment="Left" VerticalAlignment="Center"
+                    CornerRadius="31" IsHitTestVisible="False"
+                    Background="#45100F10" BorderBrush="#1EFFFFFF" BorderThickness="1">
+              <Border.Background>
+                <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,100%">
+                  <GradientStop Color="#73110F10" Offset="0" />
+                  <GradientStop Color="#3A161210" Offset="0.58" />
+                  <GradientStop Color="#26100F10" Offset="1" />
+                </LinearGradientBrush>
+              </Border.Background>
+              <Border.Transitions>
+                <Transitions>
+                  <BrushTransition Property="Background" Duration="0:0:0.22" />
+                </Transitions>
+              </Border.Transitions>
+            </Border>
+            <controls:ProgressHaloClip Width="200" Height="200" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                       Margin="-65,0,0,0" Value="{Binding EngineProgress}"
+                                       IsWorking="{Binding IsEngineProgressVisible}" IsHitTestVisible="False">
+              <Ellipse Fill="{Binding EngineBrush}" Opacity="{Binding EngineHaloFillOpacity}">
+                <Ellipse.OpacityMask>
+                  <RadialGradientBrush>
+                    <GradientStop Color="#FFFFFFFF" Offset="0" />
+                    <GradientStop Color="#AFFFFFFF" Offset="0.25" />
+                    <GradientStop Color="#48FFFFFF" Offset="0.53" />
+                    <GradientStop Color="#00FFFFFF" Offset="1" />
+                  </RadialGradientBrush>
+                </Ellipse.OpacityMask>
+                <Ellipse.Transitions>
+                  <Transitions><DoubleTransition Property="Opacity" Duration="0:0:0.35" /></Transitions>
+                </Ellipse.Transitions>
+              </Ellipse>
+            </controls:ProgressHaloClip>
+            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+              <Button Classes="engine-button" Width="70" Height="70"
+                      DoubleTapped="OnEngineDoubleTapped"
+                      PointerEntered="OnEnginePointerEntered" PointerExited="OnEnginePointerExited">
+                <Grid Width="{Binding EngineWidgetSize}" Height="{Binding EngineWidgetSize}">
+                  <Grid.Transitions>
+                    <Transitions>
+                      <DoubleTransition Property="Width" Duration="0:0:0.22" />
+                      <DoubleTransition Property="Height" Duration="0:0:0.22" />
+                    </Transitions>
+                  </Grid.Transitions>
+                  <controls:RelayEngineDial Value="{Binding EngineProgress}"
+                                            RingBrush="{Binding EngineBrush}"
+                                            HaloOpacity="{Binding EngineHaloOpacity}"
+                                            ProgressHoloOpacity="{Binding EngineHoloOpacity}"
+                                            IsWorking="{Binding IsEngineProgressVisible}"
+                                            HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+                    <controls:RelayEngineDial.Transitions>
+                      <Transitions>
+                        <BrushTransition Property="RingBrush" Duration="0:0:0.28" />
+                        <DoubleTransition Property="HaloOpacity" Duration="0:0:0.35" />
+                        <DoubleTransition Property="ProgressHoloOpacity" Duration="0:0:0.35" />
+                      </Transitions>
+                    </controls:RelayEngineDial.Transitions>
+                  </controls:RelayEngineDial>
+                  <TextBlock Text="{Binding EngineProgressLabel}"
+                             IsVisible="{Binding IsEngineProgressVisible}"
+                             Foreground="{Binding EngineBrush}" FontSize="13" FontWeight="Bold"
+                             HorizontalAlignment="Center" VerticalAlignment="Center" />
+                  <TextBlock Text="—" IsVisible="{Binding IsEngineIdle}"
+                             Foreground="{Binding EngineBrush}" FontSize="11" FontWeight="Bold"
+                             HorizontalAlignment="Center" VerticalAlignment="Center" />
+                  <controls:CompletionCheck Width="32" Height="32"
+                                            Progress="{Binding CheckRevealProgress}"
+                                            Stroke="#FFFFFF"
+                                            IsVisible="{Binding IsEngineCompleted}"
+                                            HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <controls:CompletionCheck.Transitions>
+                      <Transitions>
+                        <DoubleTransition Property="Progress" Duration="0:0:0.48" />
+                      </Transitions>
+                    </controls:CompletionCheck.Transitions>
+                  </controls:CompletionCheck>
+                  <Viewbox Width="30" Height="30"
+                           IsVisible="{Binding IsEngineError}"
+                           HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <Canvas Width="24" Height="24">
+                      <Ellipse Canvas.Left="2" Canvas.Top="2" Width="20" Height="20"
+                               Fill="Transparent" Stroke="#FFFFFF" StrokeThickness="1.7" />
+                      <Path Data="M12,6 L12,14 M12,18 L12.1,18"
+                            Stroke="#FFFFFF" StrokeThickness="2.2"
+                            StrokeLineCap="Round" />
+                    </Canvas>
+                  </Viewbox>
+                  <Ellipse Opacity="{Binding FinishFlashOpacity}" IsHitTestVisible="False"
+                           Stroke="{Binding EngineBrush}" StrokeThickness="2.4" Margin="-4">
+                    <Ellipse.Transitions>
+                      <Transitions>
+                        <DoubleTransition Property="Opacity" Duration="0:0:0.18" />
+                      </Transitions>
+                    </Ellipse.Transitions>
+                  </Ellipse>
+                </Grid>
+              </Button>
+
+              <StackPanel Spacing="3" VerticalAlignment="Center">
+                <TextBlock Text="{Binding EngineStateLabel}" Foreground="{Binding EngineBrush}"
+                           FontSize="8" FontWeight="SemiBold" LetterSpacing="1.5"
+                           IsVisible="{Binding IsEngineStateLabelVisible}" />
+                <TextBlock Text="{Binding EngineTitle}" FontSize="12" FontWeight="Bold" />
+                <TextBlock Text="{Binding EngineDescription}" Classes="muted" FontSize="10"
+                           TextWrapping="Wrap" MaxWidth="210" />
+              </StackPanel>
+            </StackPanel>
+        </Grid>
+        <Grid HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="22"
+              Width="270" Height="132" IsVisible="{Binding IsModLibraryVisible}"
+              Opacity="{Binding LibraryMenuOpacity}" ClipToBounds="False"
+              Panel.ZIndex="100">
+          <Grid Width="38" Height="38" HorizontalAlignment="Left" VerticalAlignment="Center"
+                Margin="-48,0,0,0" ClipToBounds="False">
+            <Button x:Name="NotificationButton" Classes="notification-button dynamic-push"
+                    Width="38" Height="38" AutomationProperties.Name="Powiadomienia"
+                    Click="OnNotificationsButtonClick">
+              <Viewbox Width="16" Height="16" HorizontalAlignment="Center" VerticalAlignment="Center">
+                <Canvas Width="24" Height="24">
+                  <Path Data="M12,3 C9,3 7,5 7,8 L7,11 C7,13 6,14 4,16 L20,16 C18,14 17,13 17,11 L17,8 C17,5 15,3 12,3 Z
+                               M9.5,19 C10.1,20.1 10.9,20.7 12,20.7 C13.1,20.7 13.9,20.1 14.5,19"
+                        Fill="Transparent" Stroke="#EAE8E6" StrokeThickness="1.5"
+                        StrokeLineCap="Round" StrokeJoin="Round" />
+                </Canvas>
+              </Viewbox>
+            </Button>
+            <Popup x:Name="NotificationsPopup" PlacementTarget="{Binding #NotificationButton}"
+                   Placement="LeftEdgeAlignedBottom" IsLightDismissEnabled="True"
+                   PlacementConstraintAdjustment="FlipY, SlideX, SlideY, ResizeY"
+                   Closed="OnNotificationsPopupClosed">
+              <Border Classes="notifications-popup glass-surface" Width="300">
+                <StackPanel>
+                  <StackPanel IsVisible="{Binding !IsThreatDetailsVisible}"
+                              Spacing="8" Margin="12">
+                    <TextBlock Text="POWIADOMIENIA" FontSize="11" FontWeight="Bold" />
+                    <TextBlock Text="Brak nowych powiadomień" Classes="muted" FontSize="11"
+                               IsVisible="{Binding !HasNotifications}" />
+                    <ItemsControl ItemsSource="{Binding Notifications}"
+                                  IsVisible="{Binding HasNotifications}">
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:RelayNotification">
+                          <Button Classes="dynamic-push"
+                                  Background="Transparent"
+                                  BorderBrush="#4B4038"
+                                  BorderThickness="1"
+                                  CornerRadius="9"
+                                  Padding="10,9"
+                                  HorizontalAlignment="Stretch"
+                                  HorizontalContentAlignment="Left"
+                                  Command="{Binding $parent[Window].DataContext.SelectNotificationCommand}"
+                                  CommandParameter="{Binding}">
+                            <TextBlock Text="{Binding Title}" Foreground="#F04F58"
+                                       FontSize="11" FontWeight="Bold" />
+                          </Button>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                  </StackPanel>
+                  <StackPanel IsVisible="{Binding IsThreatDetailsVisible}"
+                              Spacing="7" Margin="14">
+                    <TextBlock Text="{Binding SelectedNotification.Title}"
+                               FontSize="15" FontWeight="Bold" />
+                    <Border Height="1" Background="#F04F58" Opacity="0.75" />
+                    <TextBlock Text="{Binding SelectedNotification.ModName}"
+                               FontSize="12" FontWeight="SemiBold" />
+                    <TextBlock Text="{Binding SelectedNotification.Severity, StringFormat='Zagrożenie: {0}'}"
+                               FontSize="11" />
+                    <TextBlock Text="{Binding SelectedNotification.DefenderAction, StringFormat='Czynności Defendera: {0}'}"
+                               Classes="muted" FontSize="10" TextWrapping="Wrap" />
+                    <TextBlock Text="{Binding SelectedNotification.Reason, StringFormat='Powód: {0}'}"
+                               Classes="muted" FontSize="10" TextWrapping="Wrap" />
+                    <TextBlock Text="{Binding SelectedNotification.ThreatNames, StringFormat='Wykryte: {0}'}"
+                               Classes="muted" FontSize="10" TextWrapping="Wrap" />
+                    <TextBlock Text="{Binding SelectedNotification.ThreatCount, StringFormat='Liczba wykrytych zagrożeń: {0}'}"
+                               Classes="muted" FontSize="10" TextWrapping="Wrap" />
+                    <TextBlock Text="{Binding SelectedNotification.FileName, StringFormat='Plik: {0}'}"
+                               Classes="muted" FontSize="9" TextWrapping="Wrap" />
+                    <TextBlock Text="{Binding SelectedNotification.Sha256, StringFormat='SHA-256: {0}'}"
+                               Classes="muted" FontSize="9" TextWrapping="Wrap"
+                               TextTrimming="CharacterEllipsis" />
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right"
+                                Spacing="8" Margin="0,4,0,0">
+                      <Button Classes="dynamic-push back-action" Content="OK"
+                              Width="74" Height="32"
+                              Command="{Binding ClearSelectedNotificationCommand}" />
+                      <Button Classes="dynamic-push destructive-action" Content="PRZYWRÓĆ"
+                              Width="112" Height="32"
+                              IsEnabled="{Binding SelectedNotification.CanRestore}"
+                              Command="{Binding OpenRestoreConfirmationCommand}" />
+                    </StackPanel>
+                  </StackPanel>
+                </StackPanel>
+              </Border>
+            </Popup>
+          </Grid>
+          <Border Classes="scan-preview-panel" Height="124" VerticalAlignment="Center" CornerRadius="31"
+                  Background="#45100F10" BorderBrush="#1EFFFFFF" BorderThickness="1"
+                  ClipToBounds="False">
+            <Border.Effect>
+              <BlurEffect Radius="{Binding AmbientBlurRadius}" />
+            </Border.Effect>
+            <Border.Transitions>
+              <Transitions>
+                <BrushTransition Property="Background" Duration="0:0:0.22" />
+                <BrushTransition Property="BorderBrush" Duration="0:0:0.22" />
+              </Transitions>
+            </Border.Transitions>
+            <Grid RowDefinitions="*,1,*" Margin="11,3">
+              <Grid ColumnDefinitions="*,62" ColumnSpacing="8">
+                <StackPanel HorizontalAlignment="Right" VerticalAlignment="Center" Spacing="3">
+                  <TextBlock Text="Virus Scan" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Right" />
+                  <TextBlock Text="{Binding VirusScanStatus}" Classes="muted" FontSize="9"
+                             HorizontalAlignment="Right" />
+                </StackPanel>
+                <Border Grid.Column="1" Classes="scan-preview-ring" Classes.halo-enabled="{Binding DynamicHaloEnabled}"
+                        Background="Transparent" Width="62" Height="58"
+                        AutomationProperties.Name="{Binding VirusScanStatus}">
+                  <Grid>
+                    <Ellipse Classes="scan-preview-halo" Fill="{Binding VirusScanRingBrush}" Width="96" Height="96"
+                             IsHitTestVisible="False" ZIndex="-1">
+                      <Ellipse.OpacityMask>
+                        <RadialGradientBrush>
+                          <GradientStop Color="#FFFFFFFF" Offset="0" />
+                          <GradientStop Color="#AFFFFFFF" Offset="0.25" />
+                          <GradientStop Color="#48FFFFFF" Offset="0.53" />
+                          <GradientStop Color="#00FFFFFF" Offset="1" />
+                        </RadialGradientBrush>
+                      </Ellipse.OpacityMask>
+                      <Ellipse.Transitions>
+                        <Transitions><DoubleTransition Property="Opacity" Duration="0:0:0.35" /></Transitions>
+                      </Ellipse.Transitions>
+                    </Ellipse>
+                    <controls:ScanPreviewRing Value="{Binding VirusScanProgress}"
+                                              HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    <TextBlock Text="{Binding VirusScanProgressText}" IsVisible="{Binding HasVirusScanData}"
+                               FontSize="12" HorizontalAlignment="Center" VerticalAlignment="Center"
+                               IsHitTestVisible="False" />
+                    <TextBlock Text="BRAK DANYCH" IsVisible="{Binding !HasVirusScanData}"
+                               FontSize="8" HorizontalAlignment="Center" VerticalAlignment="Center"
+                               IsHitTestVisible="False" />
+                  </Grid>
+                </Border>
+              </Grid>
+              <Border Grid.Row="1" Background="#584C4C4C" />
+              <Grid Grid.Row="2" ColumnDefinitions="*,62" ColumnSpacing="8">
+                <StackPanel HorizontalAlignment="Right" VerticalAlignment="Center" Spacing="3">
+                  <TextBlock Text="Mod Compatibility" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Right" />
+                  <TextBlock Text="Podgląd · brak danych" Classes="muted" FontSize="9" HorizontalAlignment="Right" />
+                </StackPanel>
+                <Border Grid.Column="1" Classes="scan-preview-ring" Classes.halo-enabled="{Binding DynamicHaloEnabled}"
+                        Background="Transparent" Width="62" Height="58"
+                        AutomationProperties.Name="Mod Compatibility: podgląd, brak danych">
+                  <Grid>
+                    <Ellipse Classes="scan-preview-halo" Fill="#009DFF" Width="96" Height="96"
+                             IsHitTestVisible="False" ZIndex="-1">
+                      <Ellipse.OpacityMask>
+                        <RadialGradientBrush>
+                          <GradientStop Color="#FFFFFFFF" Offset="0" />
+                          <GradientStop Color="#AFFFFFFF" Offset="0.25" />
+                          <GradientStop Color="#48FFFFFF" Offset="0.53" />
+                          <GradientStop Color="#00FFFFFF" Offset="1" />
+                        </RadialGradientBrush>
+                      </Ellipse.OpacityMask>
+                      <Ellipse.Transitions>
+                        <Transitions><DoubleTransition Property="Opacity" Duration="0:0:0.35" /></Transitions>
+                      </Ellipse.Transitions>
+                    </Ellipse>
+                    <controls:ScanPreviewRing Value="50" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    <TextBlock Text="—" FontSize="12" HorizontalAlignment="Center" VerticalAlignment="Center"
+                               IsHitTestVisible="False" />
+                  </Grid>
+                </Border>
+              </Grid>
+            </Grid>
+          </Border>
+        </Grid>
+        </Grid>
+
+        <Border Classes="modal-overlay" Opacity="{Binding ModalOverlayOpacity}"
+                IsHitTestVisible="{Binding IsOverlayHitTestVisible}" Background="#78070707" />
+
+        <Grid IsVisible="{Binding IsAnyModalOpen}" HorizontalAlignment="Center"
+              VerticalAlignment="Center" MaxWidth="700" MaxHeight="650" Margin="18">
+          <views:AddGameModalView IsVisible="{Binding IsAddGameModalOpen}" />
+          <views:AddGameModalView IsVisible="{Binding IsEditGameModalOpen}" />
+          <views:AddModModalView IsVisible="{Binding IsAddModModalOpen}" />
+        </Grid>
+
+        <Grid IsVisible="{Binding IsDeleteConfirmationOpen}" HorizontalAlignment="Center"
+              VerticalAlignment="Center" Width="420" Margin="18">
+          <Border Classes="modal-surface">
+            <StackPanel Spacing="13">
+              <TextBlock Text="Usunąć grę z biblioteki?" FontSize="20" FontWeight="SemiBold" />
+              <TextBlock Text="{Binding SelectedGame.Name}" FontWeight="Bold" />
+              <TextBlock Text="Zostanie usunięty wyłącznie wpis Relay. Folder gry i jego pliki pozostaną nietknięte."
+                         Classes="muted" TextWrapping="Wrap" FontSize="12" />
+              <TextBlock Text="{Binding AddGameValidationMessage}"
+                         IsVisible="{Binding HasAddGameValidationMessage}"
+                         Foreground="#FFFF8C75" FontSize="11" TextWrapping="Wrap" />
+              <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="10">
+                <Button Classes="dynamic-push back-action" Content="Anuluj"
+                        Command="{Binding CloseModalCommand}" />
+                <Button Classes="dynamic-push destructive-action" Content="Usuń z biblioteki"
+                        Command="{Binding DeleteSelectedGameCommand}" />
+              </StackPanel>
+            </StackPanel>
+          </Border>
+        </Grid>
+        <Grid IsVisible="{Binding IsDeleteModConfirmationOpen}" HorizontalAlignment="Center"
+              VerticalAlignment="Center" Width="460" Margin="18">
+          <Border Classes="modal-surface">
+            <StackPanel Spacing="13">
+              <TextBlock Text="Usuń lub zrestartuj moda" FontSize="20" FontWeight="SemiBold" />
+              <TextBlock Text="{Binding SelectedModCard.Name}" FontWeight="Bold" />
+              <TextBlock Text="Restart usunie instalację tego moda i natychmiast doda go ponownie jako NIEZAINSTALOWANY."
+                         IsVisible="{Binding IsRestartModConfirmation}"
+                         Classes="muted" TextWrapping="Wrap" FontSize="12" />
+              <TextBlock Text="Zostanie usunięty wpis moda i jego zapisane archiwum Relay. Pliki gry zostaną przywrócone z kopii zapasowej."
+                         IsVisible="{Binding !IsRestartModConfirmation}"
+                         Classes="muted" TextWrapping="Wrap" FontSize="12" />
+              <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="10">
+                <Button Classes="dynamic-push back-action" Content="Anuluj"
+                        Command="{Binding CloseModalCommand}" />
+                <Button Classes="dynamic-push destructive-action"
+                        Command="{Binding ConfirmSelectedModActionCommand}">
+                  <TextBlock Text="Potwierdź" />
+                </Button>
+              </StackPanel>
+            </StackPanel>
+          </Border>
+        </Grid>
+        <Grid IsVisible="{Binding IsRestoreConfirmationOpen}" HorizontalAlignment="Center"
+              VerticalAlignment="Center" Width="460" Margin="18">
+          <Border Classes="modal-surface"
+                  BorderBrush="#F04F58" BorderThickness="2"
+                  Background="#F0261718">
+            <StackPanel Spacing="13">
+              <TextBlock Text="Niebezpieczne przywracanie" FontSize="20"
+                         FontWeight="SemiBold" Foreground="#FF8C91" />
+              <TextBlock Text="Przywrócenie zagrożonego pliku może narazić Windows i gry na niebezpieczeństwo. Relay nie przywróci ani nie zainstaluje pliku automatycznie."
+                         Classes="muted" TextWrapping="Wrap" FontSize="12" />
+              <TextBlock Text="Dalej zostanie otwarta historia ochrony Microsoft Windows, gdzie decyzję podejmiesz ręcznie."
+                         Classes="muted" TextWrapping="Wrap" FontSize="11" />
+              <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="10">
+                <Button Classes="dynamic-push back-action" Content="Anuluj"
+                        Command="{Binding CloseRestoreConfirmationCommand}" />
+                <Button Classes="dynamic-push destructive-action"
+                        Content="Otwórz historię ochrony"
+                        Command="{Binding OpenWindowsProtectionHistoryCommand}" />
+              </StackPanel>
+            </StackPanel>
+          </Border>
+        </Grid>
+        <Border Classes="quick-nav glass-surface"
+                HorizontalAlignment="Left" VerticalAlignment="Top"
+                Margin="20,20,0,0">
+          <StackPanel Orientation="Horizontal" Spacing="2">
+            <Button Classes="history-button" AutomationProperties.Name="Wstecz"
+                    Command="{Binding GoBackCommand}" IsEnabled="{Binding CanGoBack}">
+              <Canvas Width="18" Height="18">
+                <Path Data="M12,3 L6,9 L12,15" Stroke="#F58B29" StrokeThickness="2.2"
+                      StrokeLineCap="Round" StrokeJoin="Round" />
+              </Canvas>
+            </Button>
+            <Border Width="1" Height="18" Background="{StaticResource BorderBrush}" VerticalAlignment="Center" />
+            <Button Classes="history-button" AutomationProperties.Name="Dalej"
+                    Command="{Binding GoForwardCommand}" IsEnabled="{Binding CanGoForward}">
+              <Canvas Width="18" Height="18">
+                <Path Data="M6,3 L12,9 L6,15" Stroke="#F58B29" StrokeThickness="2.2"
+                      StrokeLineCap="Round" StrokeJoin="Round" />
+              </Canvas>
+            </Button>
+          </StackPanel>
+        </Border>
+      </Grid>
+    </Border>
+  </Grid>
+</Window>

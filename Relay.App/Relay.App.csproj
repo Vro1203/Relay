@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <RootNamespace>Relay.App</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\relay-icon.ico</ApplicationIcon>
+    <Version>0.3.5</Version>
+  </PropertyGroup>
+  <ItemGroup>
+    <AvaloniaResource Include="Assets\GameIcons\*.png" />
+    <AvaloniaResource Include="Assets\Backgrounds\*.png" />
+    <AvaloniaResource Include="Assets\relay-icon.png" />
+    <PackageReference Include="Avalonia" Version="11.3.8" />
+    <PackageReference Include="Avalonia.Desktop" Version="11.3.8" />
+    <PackageReference Include="Avalonia.Fonts.Inter" Version="11.3.8" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.8" />
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.0" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.0" />
+    <PackageReference Include="Tmds.DBus.Protocol" Version="0.21.3" />
+    <ProjectReference Include="..\Relay.Core\Relay.Core.csproj" />
+    <ProjectReference Include="..\Relay.Infrastructure\Relay.Infrastructure.csproj" />
+    <ProjectReference Include="..\Relay.GameProfiles\Relay.GameProfiles.csproj" />
+  </ItemGroup>
+</Project>

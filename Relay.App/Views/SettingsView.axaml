@@ -1,0 +1,148 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Relay.App.ViewModels"
+             x:Class="Relay.App.Views.SettingsView"
+             x:DataType="vm:MainWindowViewModel">
+  <Grid RowDefinitions="Auto,Auto,*" Margin="0,20,0,0" MaxWidth="1240">
+    <StackPanel Grid.Row="0" Spacing="5" Margin="4,0,0,20">
+      <TextBlock FontSize="36" FontWeight="ExtraBold">
+        <Run Text="Ustawienia" /><Run Text="." Foreground="{StaticResource AccentBrush}" />
+      </TextBlock>
+      <TextBlock Text="Zarządzaj aplikacją Relay" Classes="muted" FontSize="13" />
+    </StackPanel>
+
+    <Border Grid.Row="1" Classes="settings-tabs glass-surface" Margin="0,0,0,16">
+      <ScrollViewer HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled">
+      <StackPanel Orientation="Horizontal" Spacing="6">
+        <Button Classes="nav-button dynamic-push" Classes.selected="{Binding IsAppearanceCategory}"
+                Content="Wygląd" Command="{Binding SelectSettingsCategoryCommand}" CommandParameter="Wygląd" />
+        <Button Classes="nav-button dynamic-push" Classes.selected="{Binding IsAnimationCategory}"
+                Content="Animacje" Command="{Binding SelectSettingsCategoryCommand}" CommandParameter="Animacje" />
+        <Button Classes="nav-button dynamic-push" Classes.selected="{Binding IsLanguageCategory}"
+                Content="Język" Command="{Binding SelectSettingsCategoryCommand}" CommandParameter="Język" />
+        <Button Classes="nav-button dynamic-push" Classes.selected="{Binding IsFileManagementCategory}"
+                Content="Zarządzanie plikami" Command="{Binding SelectSettingsCategoryCommand}" CommandParameter="Zarządzanie plikami" />
+        <Button Classes="nav-button dynamic-push" Classes.selected="{Binding IsSecurityCategory}"
+                Content="Bezpieczeństwo" Command="{Binding SelectSettingsCategoryCommand}" CommandParameter="Bezpieczeństwo" />
+        <Button Classes="nav-button dynamic-push" Classes.selected="{Binding IsInformationCategory}"
+                Content="Informacje" Command="{Binding SelectSettingsCategoryCommand}" CommandParameter="Informacje" />
+      </StackPanel>
+      </ScrollViewer>
+    </Border>
+
+      <Border Grid.Row="2" Classes="settings-card">
+        <ScrollViewer VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled">
+          <Grid>
+            <StackPanel IsVisible="{Binding IsAppearanceCategory}" Spacing="14">
+              <TextBlock Text="Wygląd" FontSize="21" FontWeight="SemiBold" />
+              <TextBlock Text="Motyw i powierzchnie" Classes="muted" FontSize="12" />
+              <Border Classes="settings-tile">
+                <StackPanel Spacing="4">
+                  <TextBlock Text="Orange / Black" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}" />
+                  <TextBlock Text="Domyślny motyw Relay · półprzezroczyste powierzchnie" Classes="muted" FontSize="11" />
+                </StackPanel>
+              </Border>
+              <Border Classes="settings-tile">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                  <StackPanel Spacing="4">
+                    <TextBlock Text="Soft Shadow" FontWeight="SemiBold" />
+                    <TextBlock Text="Delikatne cienie paneli i kart." Classes="muted" FontSize="11" TextWrapping="Wrap" />
+                  </StackPanel>
+                  <ToggleSwitch Grid.Column="1" AutomationProperties.Name="Soft Shadow" IsChecked="{Binding SoftShadowEnabled, Mode=TwoWay}"
+                                Command="{Binding SavePreferencesCommand}" VerticalAlignment="Center" />
+                </Grid>
+              </Border>
+            </StackPanel>
+
+            <StackPanel IsVisible="{Binding IsAnimationCategory}" Spacing="12">
+              <TextBlock Text="Animacje" FontSize="21" FontWeight="SemiBold" />
+              <TextBlock Text="Dostosuj ruch i efekty interfejsu." Classes="muted" FontSize="12" />
+              <Border Classes="settings-tile">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                  <StackPanel Spacing="4">
+                    <TextBlock Text="Dynamic Push" FontWeight="SemiBold" />
+                    <TextBlock Text="Fizyczna reakcja przycisków na kliknięcie." Classes="muted" FontSize="11" TextWrapping="Wrap" />
+                  </StackPanel>
+                  <ToggleSwitch Grid.Column="1" AutomationProperties.Name="Dynamic Push" IsChecked="{Binding DynamicPushEnabled, Mode=TwoWay}"
+                                Command="{Binding SavePreferencesCommand}" VerticalAlignment="Center" />
+                </Grid>
+              </Border>
+              <Border Classes="settings-tile">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                  <StackPanel Spacing="4">
+                    <TextBlock Text="Dynamic Halo" FontWeight="SemiBold" />
+                    <TextBlock Text="Miękka poświata Relay Engine po najechaniu." Classes="muted" FontSize="11" TextWrapping="Wrap" />
+                  </StackPanel>
+                  <ToggleSwitch Grid.Column="1" AutomationProperties.Name="Dynamic Halo" IsChecked="{Binding DynamicHaloEnabled, Mode=TwoWay}"
+                                Command="{Binding SavePreferencesCommand}" VerticalAlignment="Center" />
+                </Grid>
+              </Border>
+              <Border Classes="settings-tile">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                  <StackPanel Spacing="4">
+                    <TextBlock Text="Animacje interfejsu" FontWeight="SemiBold" />
+                    <TextBlock Text="Ruch i przejścia elementów interfejsu." Classes="muted" FontSize="11" TextWrapping="Wrap" />
+                  </StackPanel>
+                  <ToggleSwitch Grid.Column="1" AutomationProperties.Name="Animacje interfejsu" IsChecked="{Binding AnimationsEnabled, Mode=TwoWay}"
+                                Command="{Binding SavePreferencesCommand}" VerticalAlignment="Center" />
+                </Grid>
+              </Border>
+            </StackPanel>
+
+            <StackPanel IsVisible="{Binding IsLanguageCategory}" Spacing="12">
+              <TextBlock Text="Język" FontSize="21" FontWeight="SemiBold" />
+              <TextBlock Text="Język interfejsu" Classes="muted" FontSize="12" />
+              <ComboBox SelectedValue="{Binding Language}" SelectedValueBinding="{Binding Tag}"
+                        HorizontalAlignment="Stretch">
+                <ComboBoxItem Content="Polski" Tag="pl-PL" />
+                <ComboBoxItem Content="English" Tag="en-US" />
+              </ComboBox>
+              <Button Classes="dynamic-push accent-action" Content="Zapisz język"
+                      Command="{Binding SavePreferencesCommand}" HorizontalAlignment="Left" />
+            </StackPanel>
+
+            <StackPanel IsVisible="{Binding IsFileManagementCategory}" Spacing="12">
+              <TextBlock Text="Zarządzanie plikami" FontSize="21" FontWeight="SemiBold" />
+              <TextBlock Text="Folder danych Relay" Classes="muted" FontSize="12" />
+              <Border Background="{StaticResource FieldBrush}" CornerRadius="9" Padding="12">
+                <StackPanel Spacing="8">
+                  <TextBlock Text="Baza danych SQLite" Classes="muted" FontSize="10" />
+                  <TextBlock Text="{Binding DatabasePath}" FontFamily="Consolas" FontSize="11"
+                             TextWrapping="Wrap" />
+                  <Button Classes="dynamic-push blue-action" Content="Otwórz folder bazy danych"
+                          HorizontalAlignment="Left" Command="{Binding OpenDatabaseFolderCommand}" />
+                  <Border Height="1" Background="{StaticResource BorderBrush}" Margin="0,3" />
+                  <TextBlock Text="Zapisane ikony gier" Classes="muted" FontSize="10" />
+                  <TextBlock Text="{Binding GameIconsPath}" FontFamily="Consolas" FontSize="11"
+                             TextWrapping="Wrap" />
+                  <Button Classes="dynamic-push blue-action" Content="Otwórz folder ikon"
+                          HorizontalAlignment="Left" Command="{Binding OpenGameIconsFolderCommand}" />
+                </StackPanel>
+              </Border>
+              <TextBlock Text="Wpisy biblioteki i ikony są przechowywane lokalnie. Dodawanie modów pozostaje wyłącznie interfejsem demonstracyjnym."
+                         Classes="muted" TextWrapping="Wrap" />
+              <TextBlock Text="{Binding FileManagementError}"
+                         IsVisible="{Binding HasFileManagementError}"
+                         Foreground="#FFFF8C75" TextWrapping="Wrap" FontSize="11" />
+            </StackPanel>
+
+            <StackPanel IsVisible="{Binding IsSecurityCategory}" Spacing="12">
+              <TextBlock Text="Bezpieczeństwo" FontSize="21" FontWeight="SemiBold" />
+              <TextBlock Text="Relay nie uruchamia plików pochodzących z modów."
+                         Foreground="{StaticResource GreenBrush}" TextWrapping="Wrap" />
+              <TextBlock Text="Skanowanie, weryfikacja i kompatybilność nie są jeszcze dostępne."
+                         Classes="muted" TextWrapping="Wrap" />
+            </StackPanel>
+
+            <StackPanel IsVisible="{Binding IsInformationCategory}" Spacing="12">
+              <TextBlock Text="Informacje" FontSize="21" FontWeight="SemiBold" />
+              <TextBlock Text="Relay 0.3.5 — GlassUI" />
+              <TextBlock Text=".NET 10 · Avalonia UI · MVVM" Classes="muted" />
+              <TextBlock Text="Wykrywanie gier i trwała biblioteka są dostępne. Instalacja modów nie jest jeszcze implementowana."
+                         Classes="muted" TextWrapping="Wrap" />
+            </StackPanel>
+          </Grid>
+        </ScrollViewer>
+      </Border>
+  </Grid>
+</UserControl>

@@ -1,0 +1,41 @@
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Relay.App", "Relay.App\Relay.App.csproj", "{2D32B142-F3B0-41F4-A847-C3418DCE10E1}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Relay.Core", "Relay.Core\Relay.Core.csproj", "{3AFCB0E8-C7AE-4A60-9817-49AA3D2D1EC4}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Relay.Infrastructure", "Relay.Infrastructure\Relay.Infrastructure.csproj", "{2E55FC6B-948A-4283-9C3D-12B8FB5009C9}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Relay.GameProfiles", "Relay.GameProfiles\Relay.GameProfiles.csproj", "{A1D331CC-92D3-4E9D-99D9-5F37D5DFB281}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Relay.Tests", "Relay.Tests\Relay.Tests.csproj", "{6CE3E553-4AFE-4A52-B511-32F7E5F8DFD2}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{2D32B142-F3B0-41F4-A847-C3418DCE10E1}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{2D32B142-F3B0-41F4-A847-C3418DCE10E1}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{2D32B142-F3B0-41F4-A847-C3418DCE10E1}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{2D32B142-F3B0-41F4-A847-C3418DCE10E1}.Release|Any CPU.Build.0 = Release|Any CPU
+		{3AFCB0E8-C7AE-4A60-9817-49AA3D2D1EC4}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{3AFCB0E8-C7AE-4A60-9817-49AA3D2D1EC4}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{3AFCB0E8-C7AE-4A60-9817-49AA3D2D1EC4}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{2E55FC6B-948A-4283-9C3D-12B8FB5009C9}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{2E55FC6B-948A-4283-9C3D-12B8FB5009C9}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{2E55FC6B-948A-4283-9C3D-12B8FB5009C9}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{2E55FC6B-948A-4283-9C3D-12B8FB5009C9}.Release|Any CPU.Build.0 = Release|Any CPU
+		{A1D331CC-92D3-4E9D-99D9-5F37D5DFB281}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{A1D331CC-92D3-4E9D-99D9-5F37D5DFB281}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{A1D331CC-92D3-4E9D-99D9-5F37D5DFB281}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{A1D331CC-92D3-4E9D-99D9-5F37D5DFB281}.Release|Any CPU.Build.0 = Release|Any CPU
+		{6CE3E553-4AFE-4A52-B511-32F7E5F8DFD2}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{6CE3E553-4AFE-4A52-B511-32F7E5F8DFD2}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{6CE3E553-4AFE-4A52-B511-32F7E5F8DFD2}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{6CE3E553-4AFE-4A52-B511-32F7E5F8DFD2}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+EndGlobal
