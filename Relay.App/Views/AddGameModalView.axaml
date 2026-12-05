@@ -10,7 +10,8 @@
              input:DragDrop.DragOver="OnDragOver"
              input:DragDrop.Drop="OnDrop">
   <ScrollViewer VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled">
-  <Border Classes="modal-surface" Classes.drop-active="{Binding IsDropTargetActive}">
+  <!-- Margin keeps the neon glow inside the ScrollViewer clip so its corners stay rounded. -->
+  <ContentControl Classes="modal-surface" Classes.drop-active="{Binding IsDropTargetActive}" Margin="36">
     <Grid ColumnDefinitions="150,*" ColumnSpacing="22">
       <StackPanel Grid.Column="0" Spacing="12" VerticalAlignment="Center">
         <Border Width="132" Height="132" CornerRadius="20" ClipToBounds="True"
@@ -26,8 +27,13 @@
             </Viewbox>
           </Grid>
         </Border>
-        <Button Classes="dynamic-push blue-action" Content="Wybierz ikonę"
-                Command="{Binding ChooseGameIconCommand}" HorizontalAlignment="Stretch" />
+        <Button Classes="dynamic-push neon-pill neon-orange compact"
+                Command="{Binding ChooseGameIconCommand}" HorizontalAlignment="Stretch">
+          <StackPanel Classes="neon-pill-content">
+            <Path Classes="neon-pill-icon" Data="{StaticResource NeonIconImage}" />
+            <TextBlock Text="WYBIERZ IKONĘ" />
+          </StackPanel>
+        </Button>
         <TextBlock Text="Podgląd ikony zapisanej lokalnie w Relay."
                    Classes="muted" FontSize="10" TextWrapping="Wrap" />
       </StackPanel>
@@ -95,8 +101,13 @@
           <Grid ColumnDefinitions="*,Auto" ColumnSpacing="7">
             <TextBox Grid.Column="0" Text="{Binding GameInstallPath, Mode=TwoWay}"
                      Watermark="Wskaż istniejący folder gry" />
-            <Button Grid.Column="1" Classes="dynamic-push blue-action" Content="Folder…"
-                    Command="{Binding ChooseGameFolderCommand}" />
+            <Button Grid.Column="1" Classes="dynamic-push neon-pill neon-orange compact"
+                    Command="{Binding ChooseGameFolderCommand}">
+              <StackPanel Classes="neon-pill-content">
+                <Path Classes="neon-pill-icon" Data="{StaticResource NeonIconFolder}" />
+                <TextBlock Text="FOLDER…" />
+              </StackPanel>
+            </Button>
           </Grid>
         </StackPanel>
 
@@ -140,12 +151,22 @@
                    Foreground="#FFFF8C75" FontSize="11" TextWrapping="Wrap" />
 
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="10" Margin="0,3,0,0">
-          <Button Classes="dynamic-push back-action" Content="Wstecz" Command="{Binding GoBackCommand}" />
-          <Button Classes="dynamic-push accent-action" Content="{Binding GameSaveButtonText}"
-                  IsEnabled="{Binding !IsBusy}" Command="{Binding AddGameCommand}" />
+          <Button Classes="dynamic-push neon-pill neon-red" Command="{Binding GoBackCommand}">
+            <StackPanel Classes="neon-pill-content">
+              <Path Classes="neon-pill-icon" Data="{StaticResource NeonIconBack}" />
+              <TextBlock Text="WSTECZ" />
+            </StackPanel>
+          </Button>
+          <Button Classes="dynamic-push neon-pill neon-orange"
+                  IsEnabled="{Binding !IsBusy}" Command="{Binding AddGameCommand}">
+            <StackPanel Classes="neon-pill-content">
+              <Path Classes="neon-pill-icon" Data="{StaticResource NeonIconConfirm}" />
+              <TextBlock Text="{Binding GameSaveButtonText}" />
+            </StackPanel>
+          </Button>
         </StackPanel>
       </StackPanel>
     </Grid>
-  </Border>
+  </ContentControl>
   </ScrollViewer>
 </UserControl>

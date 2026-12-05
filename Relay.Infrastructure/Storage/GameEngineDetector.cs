@@ -13,7 +13,7 @@ namespace Relay.Infrastructure.Storage;
 
 public sealed class GameEngineDetector : IGameEngineDetector
 {
-    private const string DetectionRulesVersion = "GE-EXE-Scan-6.1";
+    private const string DetectionRulesVersion = "GE-EXE-Scan-10.0";
     private const int UnrealThreshold = 60;
     private const int UnrealExeMinimumScore = 70;
     private const int GodotMinimumScore = 70;
@@ -40,9 +40,14 @@ public sealed class GameEngineDetector : IGameEngineDetector
             };
         }
 
-        var cacheKey = CreateCacheKey(fullPath);
-        if (TryReadCache(fullPath, cacheKey, out var cached))
-            return cached;
+        var cacheProbe = await Task.Run(() =>
+        {
+            var key = CreateCacheKey(fullPath);
+            var isCached = TryReadCache(fullPath, key, out var cachedResult);
+            return (Key: key, IsCached: isCached, Result: cachedResult);
+        }, cancellationToken).ConfigureAwait(false);
+        if (cacheProbe.IsCached)
+            return cacheProbe.Result;
 
         var paths = await Task.Run(() =>
         {
@@ -53,10 +58,13 @@ public sealed class GameEngineDetector : IGameEngineDetector
                     found.Add(path);
             }
             return found;
-        }, cancellationToken);
+        }, cancellationToken).ConfigureAwait(false);
 
-        var (unrealScore, unrealName, unrealEvidence, detectedExecutablePath) = await DetectUnrealAsync(fullPath, paths, cancellationToken);
-        var godot = await DetectGodotAsync(fullPath, paths, unrealScore, cancellationToken);
+        var (unrealScore, unrealName, unrealEvidence, detectedExecutablePath) =
+            await DetectUnrealAsync(fullPath, paths, cancellationToken).ConfigureAwait(false);
+        var godot = await DetectGodotAsync(fullPath, paths, unrealScore, cancellationToken)
+            .ConfigureAwait(false);
+        var unity = await DetectUnityAsync(fullPath, paths, cancellationToken).ConfigureAwait(false);
 
         EngineDetectionResult result;
         var godotCanWin = godot.Score >= GodotMinimumScore &&
@@ -64,12 +72,34 @@ public sealed class GameEngineDetector : IGameEngineDetector
                           godot.HasStrongEvidence;
         var unrealCanWin = unrealScore >= UnrealThreshold &&
                            unrealScore - godot.Score >= EngineLeadMinimum;
+        var unityCanWin = unity.Score >= 70 &&
+                          unity.Score - unrealScore >= EngineLeadMinimum &&
+                          unity.Score - godot.Score >= EngineLeadMinimum;
         var deepScanRequired = (godot.Score is >= 40 and < 70) ||
                                (unrealScore is >= 40 and < UnrealThreshold) ||
+                               (unity.Score is >= 40 and < 70) ||
                                (godot.Score >= 70 && unrealScore >= 40 &&
-                                Math.Abs(godot.Score - unrealScore) < EngineLeadMinimum);
+                                Math.Abs(godot.Score - unrealScore) < EngineLeadMinimum) ||
+                               (unity.Score >= 70 && Math.Abs(unity.Score - Math.Max(unrealScore, godot.Score)) < EngineLeadMinimum);
 
-        if (godotCanWin)
+        if (unityCanWin)
+        {
+            result = new EngineDetectionResult
+            {
+                EngineName = unity.EngineName,
+                Score = unity.Score,
+                Status = "UN",
+                UnrealScore = unrealScore,
+                GodotScore = godot.Score,
+                UnityScore = unity.Score,
+                UnityRuntime = unity.Runtime,
+                Architecture = unity.Architecture,
+                EngineVersion = unity.EngineVersion,
+                DeepScanRequired = false,
+                DetectedExecutablePath = unity.DetectedExecutablePath
+            };
+        }
+        else if (godotCanWin)
         {
             result = new EngineDetectionResult
             {
@@ -78,6 +108,7 @@ public sealed class GameEngineDetector : IGameEngineDetector
                 Status = "GE",
                 UnrealScore = unrealScore,
                 GodotScore = godot.Score,
+                UnityScore = unity.Score,
                 DeepScanRequired = false
             };
         }
@@ -90,6 +121,7 @@ public sealed class GameEngineDetector : IGameEngineDetector
                 Status = "UE",
                 UnrealScore = unrealScore,
                 GodotScore = godot.Score,
+                UnityScore = unity.Score,
                 DeepScanRequired = false,
                 DetectedExecutablePath = detectedExecutablePath
             };
@@ -99,19 +131,44 @@ public sealed class GameEngineDetector : IGameEngineDetector
             result = new EngineDetectionResult
             {
                 EngineName = "Unknown Engine",
-                Score = Math.Max(unrealScore, godot.Score),
+                Score = Math.Max(unrealScore, Math.Max(godot.Score, unity.Score)),
                 Status = "NK",
                 UnrealScore = unrealScore,
                 GodotScore = godot.Score,
+                UnityScore = unity.Score,
+                UnityRuntime = unity.Runtime,
+                Architecture = unity.Architecture,
+                EngineVersion = unity.EngineVersion,
                 DeepScanRequired = deepScanRequired,
                 DetectedExecutablePath = detectedExecutablePath
             };
         }
 
-        var evidence = unrealEvidence.Concat(godot.Evidence).ToList();
+        var evidence = unrealEvidence.Concat(godot.Evidence).Concat(unity.Evidence).ToList();
         WriteDiagnostic(fullPath, result, paths, evidence);
-        WriteCache(fullPath, cacheKey, result);
+        WriteCache(fullPath, cacheProbe.Key, result);
         return result;
+    }
+
+    private static IEnumerable<string> EnumerateDirectoriesSafe(string root)
+    {
+        var pending = new Stack<string>();
+        pending.Push(root);
+        while (pending.Count > 0)
+        {
+            var directory = pending.Pop();
+            string[]? directories = null;
+            try { directories = Directory.GetDirectories(directory); }
+            catch (UnauthorizedAccessException) { }
+            catch (IOException) { }
+            if (directories is null)
+                continue;
+            foreach (var child in directories)
+            {
+                yield return child;
+                pending.Push(child);
+            }
+        }
     }
 
     private static IEnumerable<string> EnumerateFiles(string root, CancellationToken cancellationToken)
@@ -142,6 +199,565 @@ public sealed class GameEngineDetector : IGameEngineDetector
                 continue;
             foreach (var child in directories)
                 pending.Push(child);
+        }
+    }
+
+    private sealed record UnityDetectionResult(
+        int Score,
+        bool HasStrongEvidence,
+        string EngineName,
+        string? Runtime,
+        string? Architecture,
+        string? EngineVersion,
+        string? DetectedExecutablePath,
+        List<string> Evidence);
+
+    private static async Task<UnityDetectionResult> DetectUnityAsync(
+        string root,
+        IReadOnlyCollection<string> paths,
+        CancellationToken cancellationToken)
+    {
+        var rules = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var evidence = new List<string>();
+        var strongEvidence = false;
+        string? runtime = null;
+        string? architecture = null;
+        string? engineVersion = null;
+        string? detectedExecutablePath = null;
+
+        var exes = paths
+            .Where(path => path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+            .Where(path => IsValidPeExecutable(path))
+            .Where(path => !IsExcludedUnityExecutable(path))
+            .Where(path => !IsIgnoredEnginePath(root, path))
+            .OrderByDescending(path => new FileInfo(path).Length)
+            .ToList();
+
+        UnityExeScanResult? bestExe = null;
+        foreach (var exe in exes)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var result = await ScanUnityExecutableAsync(exe, cancellationToken);
+            if (result is not null
+                && (bestExe is null
+                    || result.Score > bestExe.Score
+                    || (result.Score == bestExe.Score
+                        && IsBetterUnityExecutableCandidate(exe, detectedExecutablePath, root))))
+            {
+                bestExe = result;
+                detectedExecutablePath = exe;
+            }
+        }
+
+        var exeScore = bestExe?.Score ?? 0;
+        if (bestExe is not null)
+        {
+            rules.UnionWith(bestExe.Rules);
+            evidence.AddRange(bestExe.Evidence.Select(item => $"EXE {item}"));
+            architecture = bestExe.Architecture;
+            engineVersion = bestExe.EngineVersion;
+            strongEvidence = bestExe.HasStrongEvidence;
+        }
+
+        var fallback = await ScanUnityFallbackAsync(root, paths, cancellationToken);
+        foreach (var rule in fallback.Rules)
+            rules.Add(rule);
+        evidence.AddRange(fallback.Evidence.Select(item => $"Fallback {item}"));
+        strongEvidence |= fallback.HasStrongEvidence;
+        runtime ??= fallback.Runtime;
+        architecture ??= fallback.Architecture;
+        engineVersion ??= fallback.EngineVersion;
+
+        if (rules.Contains("UnityPlayer.dll"))
+            rules.Remove("UnityPlayer.dll (text)");
+
+        var score = CalculateUnityScore(rules);
+        if (exeScore > score)
+        {
+            score = exeScore;
+        }
+        if (fallback.Score > score)
+        {
+            score = fallback.Score;
+        }
+
+        foreach (var rule in rules)
+        {
+            var points = UnityRulePoints(rule);
+            if (points > 0 && !evidence.Any(item => item.Contains(rule, StringComparison.OrdinalIgnoreCase)))
+                evidence.Add($"{rule}: +{points}");
+        }
+
+        var engineName = "Unity";
+        if (!string.IsNullOrWhiteSpace(engineVersion))
+            engineName = $"Unity {engineVersion}";
+
+        return new UnityDetectionResult(
+            score,
+            strongEvidence,
+            engineName,
+            runtime,
+            architecture,
+            engineVersion,
+            detectedExecutablePath,
+            evidence);
+    }
+
+    private sealed record UnityExeScanResult(
+        int Score,
+        bool HasStrongEvidence,
+        string? Architecture,
+        string? EngineVersion,
+        IReadOnlySet<string> Rules,
+        List<string> Evidence);
+
+    private static async Task<UnityExeScanResult?> ScanUnityExecutableAsync(
+        string path,
+        CancellationToken cancellationToken)
+    {
+        var rules = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var evidence = new List<string>();
+        string? engineVersion = null;
+        string? architecture = GetPeArchitecture(path);
+
+        try
+        {
+            await using var stream = new FileStream(
+                path,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.ReadWrite,
+                64 * 1024,
+                FileOptions.Asynchronous | FileOptions.SequentialScan);
+            var chunk = new byte[64 * 1024];
+            var overlap = new byte[1024];
+            var overlapCount = 0;
+            int read;
+            while ((read = await stream.ReadAsync(chunk, cancellationToken)) > 0)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var combined = new byte[overlapCount + read];
+                Array.Copy(overlap, 0, combined, 0, overlapCount);
+                Array.Copy(chunk, 0, combined, overlapCount, read);
+
+                foreach (var content in new[] { Encoding.ASCII.GetString(combined), Encoding.Unicode.GetString(combined) })
+                {
+                    AddUnityTextRule(rules, content);
+                    engineVersion ??= ExtractUnityVersion(content);
+                }
+                if (ContainsBytes(combined, "UnityMain"u8))
+                    rules.Add("UnityMain");
+                if (ContainsBytes(combined, "UnityPlayer.dll"u8))
+                    rules.Add("UnityPlayer.dll");
+
+                overlapCount = Math.Min(overlap.Length, combined.Length);
+                Array.Copy(combined, combined.Length - overlapCount, overlap, 0, overlapCount);
+            }
+        }
+        catch (IOException) { return null; }
+        catch (UnauthorizedAccessException) { return null; }
+
+        if (rules.Contains("UnityPlayer.dll"))
+            rules.Remove("UnityPlayer.dll (text)");
+
+        var score = CalculateUnityScore(rules);
+        foreach (var rule in rules)
+        {
+            var points = UnityRulePoints(rule);
+            if (points > 0)
+                evidence.Add($"{rule}: +{points}");
+        }
+        if (score <= 0)
+            return null;
+
+        var hasStrongEvidence =
+            rules.Contains("UnityMain") ||
+            rules.Contains("UnityPlayer.dll");
+        return new UnityExeScanResult(score, hasStrongEvidence, architecture, engineVersion, rules, evidence);
+    }
+
+    private sealed record UnityFallbackResult(
+        int Score,
+        bool HasStrongEvidence,
+        string? Runtime,
+        string? Architecture,
+        string? EngineVersion,
+        IReadOnlySet<string> Rules,
+        List<string> Evidence);
+
+    private static async Task<UnityFallbackResult> ScanUnityFallbackAsync(
+        string root,
+        IReadOnlyCollection<string> paths,
+        CancellationToken cancellationToken)
+    {
+        var rules = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var evidence = new List<string>();
+        string? runtime = null;
+        string? engineVersion = null;
+        string? architecture = null;
+
+        foreach (var path in paths)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var name = Path.GetFileName(path);
+            if (name.Equals("UnityPlayer.dll", StringComparison.OrdinalIgnoreCase) &&
+                IsValidPeExecutable(path))
+            {
+                rules.Add("UnityPlayer.dll");
+                evidence.Add("UnityPlayer.dll (verified): +100");
+                architecture ??= GetPeArchitecture(path);
+                engineVersion ??= await ReadUnityVersionAsync(path, cancellationToken);
+            }
+            else if (name.Equals("UnityEngine.CoreModule.dll", StringComparison.OrdinalIgnoreCase) ||
+                     name.Equals("UnityEngine.dll", StringComparison.OrdinalIgnoreCase))
+            {
+                rules.Add("UnityEngine.dll");
+            }
+            else if (name.Equals("globalgamemanagers", StringComparison.OrdinalIgnoreCase) &&
+                     IsValidUnityGlobalGameManagers(path))
+            {
+                rules.Add("globalgamemanagers");
+                evidence.Add("globalgamemanagers (valid): +50");
+                engineVersion ??= await ReadUnityVersionAsync(path, cancellationToken);
+            }
+            else if (name.Equals("GameAssembly.dll", StringComparison.OrdinalIgnoreCase))
+            {
+                rules.Add("GameAssembly.dll");
+            }
+            else if (name.Equals("global-metadata.dat", StringComparison.OrdinalIgnoreCase) &&
+                     IsValidUnityGlobalMetadata(path))
+            {
+                rules.Add("global-metadata.dat");
+                evidence.Add("global-metadata.dat (valid): +35");
+            }
+            else if (name.Equals("Assembly-CSharp.dll", StringComparison.OrdinalIgnoreCase))
+            {
+                rules.Add("Assembly-CSharp.dll");
+            }
+            else if (name.Equals("resources.assets", StringComparison.OrdinalIgnoreCase) ||
+                     (name.StartsWith("sharedassets", StringComparison.OrdinalIgnoreCase) &&
+                      name.EndsWith(".assets", StringComparison.OrdinalIgnoreCase)))
+            {
+                rules.Add("Unity assets");
+            }
+            else if (name.Equals("UnityCrashHandler64.exe", StringComparison.OrdinalIgnoreCase) ||
+                     name.Equals("UnityCrashHandler32.exe", StringComparison.OrdinalIgnoreCase))
+            {
+                rules.Add("UnityCrashHandler");
+            }
+            else if (name.Equals("boot.config", StringComparison.OrdinalIgnoreCase))
+            {
+                if (IsValidUnityBootConfig(path))
+                    rules.Add("boot.config");
+            }
+            else if (name.Equals("level0", StringComparison.OrdinalIgnoreCase))
+            {
+                if (IsValidUnityLevel0(path))
+                    rules.Add("level0");
+            }
+        }
+
+        foreach (var directory in EnumerateDirectoriesSafe(root))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var relative = Path.GetRelativePath(root, directory);
+            var segments = relative.Split(
+                [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar],
+                StringSplitOptions.RemoveEmptyEntries);
+            foreach (var segment in segments)
+            {
+                if (segment.Equals("MonoBleedingEdge", StringComparison.OrdinalIgnoreCase) ||
+                    segment.Equals("Mono", StringComparison.OrdinalIgnoreCase))
+                {
+                    rules.Add(segment.Equals("MonoBleedingEdge", StringComparison.OrdinalIgnoreCase)
+                        ? "MonoBleedingEdge"
+                        : "Mono");
+                }
+                else if (segment.Equals("il2cpp_data", StringComparison.OrdinalIgnoreCase))
+                {
+                    rules.Add("il2cpp_data");
+                }
+                else if (segment.Equals("Managed", StringComparison.OrdinalIgnoreCase))
+                {
+                    rules.Add("Managed");
+                }
+                else if (segment.Equals("StreamingAssets", StringComparison.OrdinalIgnoreCase))
+                {
+                    rules.Add("StreamingAssets");
+                }
+                else if (segment.EndsWith("_Data", StringComparison.OrdinalIgnoreCase))
+                {
+                    rules.Add("Unity _Data");
+                }
+            }
+        }
+
+        var hasIl2Cpp =
+            rules.Contains("GameAssembly.dll") ||
+            rules.Contains("il2cpp_data") ||
+            rules.Contains("global-metadata.dat");
+        var hasMono =
+            rules.Contains("MonoBleedingEdge") ||
+            rules.Contains("Mono") ||
+            rules.Contains("Managed");
+        if (hasIl2Cpp && !hasMono)
+            runtime = "IL2CPP";
+        else if (hasMono && !hasIl2Cpp)
+            runtime = "Mono";
+        else if (hasIl2Cpp)
+            runtime = "IL2CPP";
+
+        foreach (var rule in rules)
+        {
+            var points = UnityFallbackRulePoints(rule);
+            if (points > 0)
+                evidence.Add($"{rule}: +{points}");
+        }
+
+        var strongEvidence =
+            rules.Contains("UnityPlayer.dll") ||
+            (rules.Contains("GameAssembly.dll") && rules.Contains("global-metadata.dat")) ||
+            (rules.Contains("UnityEngine.dll") && rules.Contains("globalgamemanagers"));
+
+        var score = 0;
+        foreach (var rule in rules)
+            score += UnityFallbackRulePoints(rule);
+
+        return new UnityFallbackResult(
+            score,
+            strongEvidence,
+            runtime,
+            architecture,
+            engineVersion,
+            rules,
+            evidence);
+    }
+
+    private static void AddUnityTextRule(ISet<string> rules, string content)
+    {
+        var signatures = new[]
+        {
+            "UnityMain", "UnityPlayer.dll (text)", "Unity Technologies", "UnityEngine",
+            "UnityPlayer", "UnityCrashHandler", "il2cpp_init", "mono_jit_init"
+        };
+        foreach (var signature in signatures)
+        {
+            if (signature == "UnityPlayer.dll (text)")
+            {
+                if (content.Contains("UnityPlayer.dll", StringComparison.OrdinalIgnoreCase))
+                    rules.Add(signature);
+            }
+            else if (content.Contains(signature, StringComparison.OrdinalIgnoreCase))
+                rules.Add(signature);
+        }
+    }
+
+    private static int CalculateUnityScore(IReadOnlySet<string> rules)
+    {
+        var score = 0;
+        foreach (var rule in rules)
+            score += UnityRulePoints(rule);
+        return score;
+    }
+
+    private static int UnityRulePoints(string rule) => rule switch
+    {
+        "UnityMain" => 100,
+        "UnityPlayer.dll" => 90,
+        "UnityPlayer.dll (text)" => 40,
+        "Unity Technologies" => 30,
+        "UnityEngine" => 25,
+        "UnityPlayer" => 20,
+        "UnityCrashHandler" => 15,
+        "il2cpp_init" => 15,
+        "mono_jit_init" => 5,
+        _ => 0
+    };
+
+    private static int UnityFallbackRulePoints(string rule) => rule switch
+    {
+        "UnityPlayer.dll" => 100,
+        "UnityEngine.dll" => 50,
+        "globalgamemanagers" => 50,
+        "GameAssembly.dll" => 40,
+        "global-metadata.dat" => 35,
+        "Assembly-CSharp.dll" => 30,
+        "Unity assets" => 20,
+        "UnityCrashHandler" => 15,
+        "boot.config" => 10,
+        "level0" => 10,
+        "Unity _Data" => 30,
+        "MonoBleedingEdge" => 25,
+        "il2cpp_data" => 25,
+        "Managed" => 10,
+        "Mono" => 10,
+        "StreamingAssets" => 5,
+        _ => 0
+    };
+
+    private static bool IsExcludedUnityExecutable(string path)
+    {
+        var name = Path.GetFileNameWithoutExtension(path);
+        return name.Contains("Launcher", StringComparison.OrdinalIgnoreCase)
+            || name.Contains("Installer", StringComparison.OrdinalIgnoreCase)
+            || name.Contains("Setup", StringComparison.OrdinalIgnoreCase)
+            || name.Contains("Uninstall", StringComparison.OrdinalIgnoreCase)
+            || name.Contains("UnityCrashHandler", StringComparison.OrdinalIgnoreCase)
+            || name.Contains("UnityHub", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsBetterUnityExecutableCandidate(
+        string candidate,
+        string? current,
+        string root)
+    {
+        if (string.IsNullOrWhiteSpace(current))
+            return true;
+        return new FileInfo(candidate).Length > new FileInfo(current).Length;
+    }
+
+    private static string? GetPeArchitecture(string path)
+    {
+        try
+        {
+            using var stream = File.OpenRead(path);
+            Span<byte> header = stackalloc byte[64];
+            if (stream.Read(header) < 64)
+                return null;
+            var peOffset = BinaryPrimitives.ReadInt32LittleEndian(header[60..64]);
+            stream.Position = peOffset;
+            Span<byte> pe = stackalloc byte[6];
+            if (stream.Read(pe) < 6)
+                return null;
+            var machine = BinaryPrimitives.ReadUInt16LittleEndian(pe[4..]);
+            return machine switch
+            {
+                0x14c => "x86",
+                0x8664 => "x64",
+                _ => null
+            };
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static async Task<string?> ReadUnityVersionAsync(
+        string path,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            await using var stream = new FileStream(
+                path,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.ReadWrite,
+                64 * 1024,
+                FileOptions.Asynchronous | FileOptions.SequentialScan);
+            var buffer = new byte[64 * 1024];
+            var overlap = new byte[1024];
+            var overlapCount = 0;
+            int read;
+            while ((read = await stream.ReadAsync(buffer, cancellationToken)) > 0)
+            {
+                var combined = new byte[overlapCount + read];
+                Array.Copy(overlap, 0, combined, 0, overlapCount);
+                Array.Copy(buffer, 0, combined, overlapCount, read);
+                foreach (var content in new[] { Encoding.ASCII.GetString(combined), Encoding.Unicode.GetString(combined) })
+                {
+                    var version = ExtractUnityVersion(content);
+                    if (!string.IsNullOrWhiteSpace(version))
+                        return version;
+                }
+                overlapCount = Math.Min(overlap.Length, combined.Length);
+                Array.Copy(combined, combined.Length - overlapCount, overlap, 0, overlapCount);
+            }
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+        return null;
+    }
+
+    private static string? ExtractUnityVersion(string content)
+    {
+        var match = Regex.Match(
+            content,
+            @"(?<![0-9])((?:20\d{2}|6000)\.\d+\.\d+(?:[A-Za-z]+\d*)?|\b(?:20\d{2}|6000)\.\d+\b)(?![0-9])",
+            RegexOptions.IgnoreCase);
+        return match.Success ? match.Groups[1].Value : null;
+    }
+
+    private static bool IsValidUnityGlobalGameManagers(string path)
+    {
+        try
+        {
+            var info = new FileInfo(path);
+            if (info.Length is < 16 or > 1_000_000_000)
+                return false;
+            Span<byte> header = stackalloc byte[16];
+            using var stream = File.OpenRead(path);
+            if (stream.Read(header) < header.Length)
+                return false;
+            return !header[..12].ToArray().All(static value => value == 0);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static bool IsValidUnityGlobalMetadata(string path)
+    {
+        try
+        {
+            var info = new FileInfo(path);
+            if (info.Length < 64)
+                return false;
+            Span<byte> header = stackalloc byte[8];
+            using var stream = File.OpenRead(path);
+            if (stream.Read(header) < header.Length)
+                return false;
+            var sanity = BinaryPrimitives.ReadInt32LittleEndian(header[..4]);
+            return sanity is >= 0 and <= 2_147_483_647 &&
+                   BinaryPrimitives.ReadInt32LittleEndian(header[4..]) is >= 0 and <= 2_147_483_647;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static bool IsValidUnityBootConfig(string path)
+    {
+        try
+        {
+            var text = File.ReadAllText(path);
+            return text.Contains("player-", StringComparison.OrdinalIgnoreCase)
+                || text.Contains("wait-for-native-debugger", StringComparison.OrdinalIgnoreCase)
+                || text.Contains("gfx-", StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static bool IsValidUnityLevel0(string path)
+    {
+        try
+        {
+            var info = new FileInfo(path);
+            if (info.Length < 16)
+                return false;
+            Span<byte> header = stackalloc byte[16];
+            using var stream = File.OpenRead(path);
+            return stream.Read(header) >= header.Length;
+        }
+        catch
+        {
+            return false;
         }
     }
 
@@ -1228,7 +1844,9 @@ public sealed class GameEngineDetector : IGameEngineDetector
             {
                 $"[{DateTimeOffset.UtcNow:O}] Scan: {root}",
                 $"Result: {result.Status} | Engine: {result.EngineName} | Score: {result.Score}",
-                $"UE: {result.UnrealScore} | GE: {result.GodotScore} | DeepScan: {result.DeepScanRequired}",
+                $"UE: {result.UnrealScore} | GE: {result.GodotScore} | UN: {result.UnityScore} | " +
+                $"Runtime: {result.UnityRuntime ?? "Unknown"} | Architecture: {result.Architecture ?? "Unknown"} | " +
+                $"Version: {result.EngineVersion ?? "Unknown"} | DeepScan: {result.DeepScanRequired}",
                 "Evidence:"
             };
             lines.AddRange(evidence.Select(item => $"  - {item}"));

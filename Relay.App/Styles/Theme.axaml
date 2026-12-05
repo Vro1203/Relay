@@ -2,6 +2,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:controls="using:Relay.App.Controls">
   <Styles.Resources>
+    <StreamGeometry x:Key="NaviExpandedGeometry">M1,1 L319,1 L303,67 Q296,91 284,91 L36,91 Q24,91 17,67 Z</StreamGeometry>
     <SolidColorBrush x:Key="AppBackgroundBrush" Color="#101010" />
     <LinearGradientBrush x:Key="AppShellGradient" StartPoint="0%,0%" EndPoint="100%,100%">
       <GradientStop Color="#261A11" Offset="0" />
@@ -29,6 +30,74 @@
     <SolidColorBrush x:Key="ActionBluePressedBrush" Color="#286EB5" />
     <SolidColorBrush x:Key="ActionRedBrush" Color="#C84D50" />
     <SolidColorBrush x:Key="ActionRedPressedBrush" Color="#A7373D" />
+    <LinearGradientBrush x:Key="NeonPillOrangeBrush" StartPoint="0%,0%" EndPoint="0%,100%">
+      <GradientStop Color="#FFFFB862" Offset="0" />
+      <GradientStop Color="#FFFF9C38" Offset="0.47" />
+      <GradientStop Color="#FFF27614" Offset="0.53" />
+      <GradientStop Color="#FFC8500A" Offset="1" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="NeonPillOrangeHoverBrush" StartPoint="0%,0%" EndPoint="0%,100%">
+      <GradientStop Color="#FFFFC679" Offset="0" />
+      <GradientStop Color="#FFFFAA48" Offset="0.47" />
+      <GradientStop Color="#FFFF831C" Offset="0.53" />
+      <GradientStop Color="#FFDA5C0E" Offset="1" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="NeonPillOrangePressedBrush" StartPoint="0%,0%" EndPoint="0%,100%">
+      <GradientStop Color="#FFEE9C48" Offset="0" />
+      <GradientStop Color="#FFE08530" Offset="0.47" />
+      <GradientStop Color="#FFD0640F" Offset="0.53" />
+      <GradientStop Color="#FFA94207" Offset="1" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="NeonPillRedBrush" StartPoint="0%,0%" EndPoint="0%,100%">
+      <GradientStop Color="#FFFF6A72" Offset="0" />
+      <GradientStop Color="#FFF0444E" Offset="0.47" />
+      <GradientStop Color="#FFCC1E2B" Offset="0.53" />
+      <GradientStop Color="#FF8E0E18" Offset="1" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="NeonPillRedHoverBrush" StartPoint="0%,0%" EndPoint="0%,100%">
+      <GradientStop Color="#FFFF8088" Offset="0" />
+      <GradientStop Color="#FFFF5A63" Offset="0.47" />
+      <GradientStop Color="#FFDE2834" Offset="0.53" />
+      <GradientStop Color="#FFA0121D" Offset="1" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="NeonPillRedPressedBrush" StartPoint="0%,0%" EndPoint="0%,100%">
+      <GradientStop Color="#FFE65A62" Offset="0" />
+      <GradientStop Color="#FFD03640" Offset="0.47" />
+      <GradientStop Color="#FFAE1822" Offset="0.53" />
+      <GradientStop Color="#FF770B14" Offset="1" />
+    </LinearGradientBrush>
+    <StreamGeometry x:Key="NeonIconSort">M3,6 L15,6 M12,3 L15,6 L12,9 M17,14 L5,14 M8,11 L5,14 L8,17</StreamGeometry>
+    <StreamGeometry x:Key="NeonIconCancel">M2,10 A8,8 0 1 0 18,10 A8,8 0 1 0 2,10 Z M7,7 L13,13 M13,7 L7,13</StreamGeometry>
+    <StreamGeometry x:Key="NeonIconBack">M2,10 A8,8 0 1 0 18,10 A8,8 0 1 0 2,10 Z M10.5,6 L6.5,10 L10.5,14 M6.5,10 L14,10</StreamGeometry>
+    <StreamGeometry x:Key="NeonIconConfirm">M2,10 A8,8 0 1 0 18,10 A8,8 0 1 0 2,10 Z M6.5,10.3 L9,12.8 L13.8,7.6</StreamGeometry>
+    <StreamGeometry x:Key="NeonIconFolder">M2,5 L2,15 Q2,16 3,16 L17,16 Q18,16 18,15 L18,7.5 Q18,6.5 17,6.5 L10,6.5 L8,4 L3,4 Q2,4 2,5 Z</StreamGeometry>
+    <StreamGeometry x:Key="NeonIconFiles">M5,2 L12,2 L16,6 L16,18 L5,18 Z M12,2 L12,6 L16,6 M8,10 L13,10 M8,13.5 L13,13.5</StreamGeometry>
+    <StreamGeometry x:Key="NeonIconImage">M2,4 L18,4 L18,16 L2,16 Z M2,13.5 L7,8.5 L11,12.5 L13,10.5 L18,15 M13.5,7 L13.6,7</StreamGeometry>
+    <LinearGradientBrush x:Key="NotificationBlueGlassBrush" StartPoint="0%,0%" EndPoint="100%,100%">
+      <GradientStop Color="#D33478AB" Offset="0" />
+      <GradientStop Color="#DC204B76" Offset="0.4" />
+      <GradientStop Color="#D816355B" Offset="0.78" />
+      <GradientStop Color="#CD3062A4" Offset="1" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="NotificationGreenGlassBrush" StartPoint="0%,0%" EndPoint="100%,100%">
+      <GradientStop Color="#D82B8B62" Offset="0" />
+      <GradientStop Color="#D6205741" Offset="0.4" />
+      <GradientStop Color="#D7163E2E" Offset="0.78" />
+      <GradientStop Color="#D52A7351" Offset="1" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="NotificationRedGlassBrush" StartPoint="0%,0%" EndPoint="100%,100%">
+      <GradientStop Color="#D6A8444B" Offset="0" />
+      <GradientStop Color="#DE732931" Offset="0.4" />
+      <GradientStop Color="#DC481F2A" Offset="0.78" />
+      <GradientStop Color="#D8873541" Offset="1" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="NotificationNeonFrameBrush" StartPoint="0%,0%" EndPoint="100%,100%">
+      <GradientStop Color="#FFFFD795" Offset="0" />
+      <GradientStop Color="#FFFF8B20" Offset="0.23" />
+      <GradientStop Color="#FFFF5100" Offset="0.52" />
+      <GradientStop Color="#FFFFA52E" Offset="0.8" />
+      <GradientStop Color="#FFFFE4AF" Offset="1" />
+    </LinearGradientBrush>
     <SolidColorBrush x:Key="ToggleSwitchFillOn" Color="#F58B29" />
     <SolidColorBrush x:Key="ToggleSwitchFillOnPointerOver" Color="#FFAB61" />
     <SolidColorBrush x:Key="ToggleSwitchFillOnPressed" Color="#D87919" />
@@ -61,6 +130,127 @@
       <GradientStop Color="#CF37221B" Offset="0.55" />
       <GradientStop Color="#D7742C0D" Offset="1" />
     </LinearGradientBrush>
+    <LinearGradientBrush x:Key="LiquidGlassButtonBrush" StartPoint="0%,0%" EndPoint="100%,100%">
+      <GradientStop Color="#D93A383D" Offset="0" />
+      <GradientStop Color="#D7222125" Offset="0.34" />
+      <GradientStop Color="#E20F1012" Offset="0.72" />
+      <GradientStop Color="#D52A1B15" Offset="1" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="LiquidGlassButtonHoverBrush" StartPoint="0%,0%" EndPoint="100%,100%">
+      <GradientStop Color="#E94A3527" Offset="0" />
+      <GradientStop Color="#E52A211B" Offset="0.52" />
+      <GradientStop Color="#E6361C0D" Offset="1" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="LiquidGlassButtonActiveBrush" StartPoint="0%,0%" EndPoint="100%,100%">
+      <GradientStop Color="#ED6B3712" Offset="0" />
+      <GradientStop Color="#E842220B" Offset="0.55" />
+      <GradientStop Color="#EE713109" Offset="1" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="GameCardGlassBrush" StartPoint="0%,0%" EndPoint="100%,100%">
+      <GradientStop Color="#E0272522" Offset="0" />
+      <GradientStop Color="#E3191817" Offset="0.48" />
+      <GradientStop Color="#E70E0E0D" Offset="0.84" />
+      <GradientStop Color="#D7221711" Offset="1" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="GameCardNeonFrameBrush" StartPoint="0%,0%" EndPoint="100%,0%">
+      <GradientStop Color="#B8C99A72" Offset="0" />
+      <GradientStop Color="#9C795333" Offset="0.07" />
+      <GradientStop Color="#865A381F" Offset="0.2" />
+      <GradientStop Color="#7A503019" Offset="0.36" />
+      <GradientStop Color="#9F85603A" Offset="0.5" />
+      <GradientStop Color="#7550351D" Offset="0.66" />
+      <GradientStop Color="#865D381E" Offset="0.82" />
+      <GradientStop Color="#A47C5330" Offset="0.94" />
+      <GradientStop Color="#C9D9B18A" Offset="1" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="GameCardHoverNeonFrameBrush" StartPoint="0%,0%" EndPoint="100%,0%">
+      <GradientStop Color="#FFFFDFA7" Offset="0" />
+      <GradientStop Color="#FFFF9828" Offset="0.025" />
+      <GradientStop Color="#FF8D320A" Offset="0.06" />
+      <GradientStop Color="#FFFF7319" Offset="0.11" />
+      <GradientStop Color="#FFFFBD42" Offset="0.15" />
+      <GradientStop Color="#B8562007" Offset="0.19" />
+      <GradientStop Color="#87370F04" Offset="0.32" />
+      <GradientStop Color="#B9571B06" Offset="0.43" />
+      <GradientStop Color="#F79B370E" Offset="0.48" />
+      <GradientStop Color="#FFFFB73A" Offset="0.5" />
+      <GradientStop Color="#F4872809" Offset="0.52" />
+      <GradientStop Color="#A8411605" Offset="0.56" />
+      <GradientStop Color="#81330D04" Offset="0.68" />
+      <GradientStop Color="#AA471807" Offset="0.81" />
+      <GradientStop Color="#FFFF7A18" Offset="0.86" />
+      <GradientStop Color="#FFE8942C" Offset="0.9" />
+      <GradientStop Color="#9B4A1907" Offset="0.94" />
+      <GradientStop Color="#FFFFB647" Offset="0.98" />
+      <GradientStop Color="#FFFFE3A7" Offset="1" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="GameCardInnerGlassBrush" StartPoint="0%,0%" EndPoint="100%,0%">
+      <GradientStop Color="#806B3D24" Offset="0" />
+      <GradientStop Color="#52653C26" Offset="0.08" />
+      <GradientStop Color="#303D271D" Offset="0.3" />
+      <GradientStop Color="#38472D20" Offset="0.58" />
+      <GradientStop Color="#52643A23" Offset="0.82" />
+      <GradientStop Color="#80744729" Offset="1" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="GameCardHoverInnerGlassBrush" StartPoint="0%,0%" EndPoint="100%,0%">
+      <GradientStop Color="#E8FFC78B" Offset="0" />
+      <GradientStop Color="#A8F5A863" Offset="0.08" />
+      <GradientStop Color="#607B4D31" Offset="0.3" />
+      <GradientStop Color="#706F4830" Offset="0.58" />
+      <GradientStop Color="#96C78750" Offset="0.82" />
+      <GradientStop Color="#E8FFD3A0" Offset="1" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="GameCardTopReflectionBrush" StartPoint="0%,0%" EndPoint="100%,0%">
+      <GradientStop Color="#706F4028" Offset="0" />
+      <GradientStop Color="#50875635" Offset="0.1" />
+      <GradientStop Color="#204C3022" Offset="0.42" />
+      <GradientStop Color="#305F3823" Offset="0.74" />
+      <GradientStop Color="#707E4B2D" Offset="1" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="GameCardTopNeonHighlightsBrush" StartPoint="0%,0%" EndPoint="100%,0%">
+      <GradientStop Color="#00FF7300" Offset="0" />
+      <GradientStop Color="#FFFFB942" Offset="0.03" />
+      <GradientStop Color="#10FF6500" Offset="0.09" />
+      <GradientStop Color="#00FF6500" Offset="0.20" />
+      <GradientStop Color="#DFFF8C1A" Offset="0.29" />
+      <GradientStop Color="#00FF6500" Offset="0.35" />
+      <GradientStop Color="#00FF6500" Offset="0.60" />
+      <GradientStop Color="#FFFFC25A" Offset="0.69" />
+      <GradientStop Color="#10FF6500" Offset="0.75" />
+      <GradientStop Color="#00FF6500" Offset="0.91" />
+      <GradientStop Color="#FFFFC65C" Offset="0.98" />
+      <GradientStop Color="#00FF7300" Offset="1" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="GameCardBottomNeonHighlightsBrush" StartPoint="0%,0%" EndPoint="100%,0%">
+      <GradientStop Color="#00FF7300" Offset="0" />
+      <GradientStop Color="#FFFFB942" Offset="0.025" />
+      <GradientStop Color="#00FF6500" Offset="0.08" />
+      <GradientStop Color="#00FF6500" Offset="0.17" />
+      <GradientStop Color="#FFFFD17B" Offset="0.23" />
+      <GradientStop Color="#00FF6500" Offset="0.29" />
+      <GradientStop Color="#00FF6500" Offset="0.43" />
+      <GradientStop Color="#FFFFD57D" Offset="0.49" />
+      <GradientStop Color="#00FF6500" Offset="0.55" />
+      <GradientStop Color="#00FF6500" Offset="0.77" />
+      <GradientStop Color="#FFFFA932" Offset="0.84" />
+      <GradientStop Color="#00FF6500" Offset="0.90" />
+      <GradientStop Color="#FFFFC65C" Offset="0.98" />
+      <GradientStop Color="#00FF7300" Offset="1" />
+    </LinearGradientBrush>
+    <StreamGeometry x:Key="ModLibraryBookOutlineGeometry">M4.1,1.5 H6.2 C7.6,1.5 8.8,2.7 8.8,4.1 V17.9 C8.8,19.3 7.6,20.5 6.2,20.5 H4.1 C2.7,20.5 1.5,19.3 1.5,17.9 V4.1 C1.5,2.7 2.7,1.5 4.1,1.5 Z M11.4,1.5 H13.6 C15,1.5 16.2,2.7 16.2,4.1 V17.9 C16.2,19.3 15,20.5 13.6,20.5 H11.4 C10,20.5 8.8,19.3 8.8,17.9 V4.1 C8.8,2.7 10,1.5 11.4,1.5 Z M17.2,2.4 L19.3,1.8 C20.4,1.5 21.5,2.2 21.8,3.3 L25.1,16.6 C25.4,17.7 24.8,18.8 23.6,19.1 L21.5,19.7 C20.4,20 19.3,19.3 19,18.2 L15.7,4.9 C15.4,3.8 16,2.7 17.2,2.4 Z</StreamGeometry>
+    <StreamGeometry x:Key="ModLibraryBookMarksGeometry">M3.3,6 L6.9,6 M3.3,10.3 L6.9,10.3 M3.3,14.6 L6.9,14.6 M10.4,6 L14,6 M10.4,10.3 L14,10.3 M10.4,14.6 L14,14.6 M17.4,6.1 L21,5.2 M19.3,15.8 L22.9,14.9</StreamGeometry>
+    <LinearGradientBrush x:Key="GameCardMenuButtonBrush" StartPoint="0%,0%" EndPoint="0%,100%">
+      <GradientStop Color="#555452" Offset="0" />
+      <GradientStop Color="#343331" Offset="0.34" />
+      <GradientStop Color="#242322" Offset="0.72" />
+      <GradientStop Color="#171615" Offset="1" />
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="GameCardMenuButtonHoverBrush" StartPoint="0%,0%" EndPoint="0%,100%">
+      <GradientStop Color="#696764" Offset="0" />
+      <GradientStop Color="#44413E" Offset="0.38" />
+      <GradientStop Color="#292725" Offset="1" />
+    </LinearGradientBrush>
+    <controls:RoundedButtonFocusAdornerTemplate x:Key="RoundedButtonFocusAdornerTemplate" />
   </Styles.Resources>
 
   <Style Selector="Window">
@@ -104,7 +294,7 @@
     </Setter>
   </Style>
 
-  <Style Selector="Window.animations-disabled Border.modal-surface">
+  <Style Selector="Window.animations-disabled ContentControl.modal-surface">
     <Setter Property="Transitions">
       <Transitions />
     </Setter>
@@ -243,25 +433,184 @@
   </Style>
 
   <Style Selector="Button.dynamic-push">
+    <Setter Property="controls:DynamicPush.Enabled" Value="True" />
     <Setter Property="Margin" Value="0,0,0,4" />
     <Setter Property="BorderThickness" Value="1,1,1,4" />
-    <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}" />
-    <Setter Property="Background" Value="{StaticResource PanelRaisedBrush}" />
+    <Setter Property="BorderBrush" Value="#806C5748" />
+    <Setter Property="Background" Value="{StaticResource LiquidGlassButtonBrush}" />
     <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
-    <Setter Property="CornerRadius" Value="12" />
+    <Setter Property="CornerRadius" Value="11" />
     <Setter Property="Transitions">
       <Transitions>
-        <ThicknessTransition Property="Margin" Duration="0:0:0.12" />
         <BrushTransition Property="Background" Duration="0:0:0.12" />
         <BrushTransition Property="BorderBrush" Duration="0:0:0.12" />
+        <ThicknessTransition Property="BorderThickness" Duration="0:0:0.12" />
+      </Transitions>
+    </Setter>
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Grid ClipToBounds="False">
+          <Border x:Name="DynamicPushDepth"
+                  Margin="2,5,2,0"
+                  Background="#E3070605"
+                  BorderBrush="#805A351F"
+                  BorderThickness="1"
+                  CornerRadius="{TemplateBinding CornerRadius}" />
+          <Border x:Name="DynamicPushOuterRim"
+                  Background="#08000000"
+                  BorderBrush="{TemplateBinding BorderBrush}"
+                  BorderThickness="1"
+                  CornerRadius="{TemplateBinding CornerRadius}"
+                  ClipToBounds="False" />
+          <Grid x:Name="DynamicPushMovingFace">
+            <Border x:Name="DynamicPushFace"
+                    Margin="2,2,2,5"
+                    Background="{TemplateBinding Background}"
+                    BorderBrush="{TemplateBinding BorderBrush}"
+                    BorderThickness="{TemplateBinding BorderThickness}"
+                    CornerRadius="{TemplateBinding CornerRadius}"
+                    Padding="{TemplateBinding Padding}"
+                    ClipToBounds="True">
+              <Grid ClipToBounds="True">
+                <Border x:Name="DynamicPushReflection" Height="18"
+                        Margin="1,1,1,0"
+                        VerticalAlignment="Top"
+                        CornerRadius="12,12,6,6">
+                  <Border.Background>
+                    <LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%">
+                      <GradientStop Color="#54FFFFFF" Offset="0" />
+                      <GradientStop Color="#27FFFFFF" Offset="0.28" />
+                      <GradientStop Color="#0AFFFFFF" Offset="0.7" />
+                      <GradientStop Color="#00FFFFFF" Offset="1" />
+                    </LinearGradientBrush>
+                  </Border.Background>
+                </Border>
+                <Border x:Name="DynamicPushInnerHighlight" Margin="1"
+                        BorderBrush="#24FFFFFF"
+                        BorderThickness="1"
+                        CornerRadius="12" />
+                <Border x:Name="DynamicPushTopGlint" Height="1"
+                        Margin="7,1,7,0"
+                        VerticalAlignment="Top"
+                        Background="#48FFFFFF"
+                        CornerRadius="1" />
+                <ContentPresenter Content="{TemplateBinding Content}"
+                                  ContentTemplate="{TemplateBinding ContentTemplate}"
+                                  HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                  VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+              </Grid>
+            </Border>
+          </Grid>
+        </Grid>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+
+  <Style Selector="Button.dynamic-push:pointerover">
+    <Setter Property="Background" Value="{StaticResource LiquidGlassButtonHoverBrush}" />
+    <Setter Property="BorderBrush" Value="#A88B6548" />
+  </Style>
+
+  <Style Selector="Button.dynamic-push:pressed">
+    <Setter Property="Background" Value="{StaticResource LiquidGlassButtonActiveBrush}" />
+    <Setter Property="BorderBrush" Value="#E6A15B34" />
+  </Style>
+
+  <Style Selector="Button.dynamic-push:pressed, Window:not(.animations-disabled) Button.dynamic-push.dynamic-push-down">
+    <Setter Property="BorderThickness" Value="1" />
+  </Style>
+
+  <Style Selector="Button.dynamic-push.dynamic-push-returning">
+    <Setter Property="Transitions">
+      <Transitions>
+        <BrushTransition Property="Background" Duration="0:0:0.12" />
+        <BrushTransition Property="BorderBrush" Duration="0:0:0.12" />
+        <ThicknessTransition Property="BorderThickness" Duration="0:0:0.06" />
       </Transitions>
     </Setter>
   </Style>
 
-  <Style Selector="Button.dynamic-push:pressed">
-    <Setter Property="Margin" Value="0,3,0,1" />
-    <Setter Property="BorderThickness" Value="1,1,1,1" />
-    <Setter Property="Background" Value="{StaticResource PanelBrush}" />
+  <Style Selector="Button.dynamic-push:disabled">
+    <Setter Property="Background" Value="#B51A1918" />
+    <Setter Property="BorderBrush" Value="#70504A43" />
+    <Setter Property="Foreground" Value="#A6A09A93" />
+  </Style>
+
+  <Style Selector="Button.dynamic-push:pointerover /template/ Border#DynamicPushFace">
+    <Setter Property="BorderBrush" Value="#D9C18F66" />
+  </Style>
+
+  <Style Selector="Button.dynamic-push /template/ Grid#DynamicPushMovingFace">
+    <Setter Property="RenderTransform" Value="translateY(0px)" />
+    <Setter Property="Transitions">
+      <Transitions>
+        <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.12" />
+      </Transitions>
+    </Setter>
+  </Style>
+
+  <Style Selector="Button.dynamic-push.dynamic-push-returning /template/ Grid#DynamicPushMovingFace">
+    <Setter Property="Transitions">
+      <Transitions>
+        <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.06" />
+      </Transitions>
+    </Setter>
+  </Style>
+
+  <Style Selector="Button.dynamic-push.dynamic-push-down /template/ Grid#DynamicPushMovingFace">
+    <Setter Property="RenderTransform" Value="translateY(3px)" />
+  </Style>
+
+  <Style Selector="Button.game-add-button.dynamic-push.dynamic-push-down /template/ Grid#DynamicPushMovingFace">
+    <Setter Property="RenderTransform" Value="translateY(5px)" />
+  </Style>
+
+  <Style Selector="Window.dynamic-push-disabled Button.dynamic-push.dynamic-push-down /template/ Grid#DynamicPushMovingFace, Window.animations-disabled Button.dynamic-push.dynamic-push-down:not(:pressed) /template/ Grid#DynamicPushMovingFace">
+    <Setter Property="RenderTransform" Value="translateY(0px)" />
+  </Style>
+
+  <Style Selector="Window.animations-disabled Button.dynamic-push /template/ Grid#DynamicPushMovingFace">
+    <Setter Property="Transitions"><Transitions /></Setter>
+  </Style>
+
+  <Style Selector="Button.dynamic-push /template/ Border#DynamicPushOuterRim, Button.game-add-button.dynamic-push /template/ Border#AddNeonFrame">
+    <Setter Property="Transitions">
+      <Transitions><BrushTransition Property="Background" Duration="0:0:0.12" /></Transitions>
+    </Setter>
+  </Style>
+
+  <Style Selector="Button.dynamic-push.dynamic-push-returning /template/ Border#DynamicPushOuterRim, Button.game-add-button.dynamic-push.dynamic-push-returning /template/ Border#AddNeonFrame">
+    <Setter Property="Transitions">
+      <Transitions><BrushTransition Property="Background" Duration="0:0:0.06" /></Transitions>
+    </Setter>
+  </Style>
+
+  <Style Selector="Window:not(.dynamic-push-disabled) Button.dynamic-push:pressed /template/ Border#DynamicPushOuterRim, Window:not(.animations-disabled):not(.dynamic-push-disabled) Button.dynamic-push.dynamic-push-down /template/ Border#DynamicPushOuterRim, Window:not(.dynamic-push-disabled) Button.game-add-button.dynamic-push:pressed /template/ Border#AddNeonFrame, Window:not(.animations-disabled):not(.dynamic-push-disabled) Button.game-add-button.dynamic-push.dynamic-push-down /template/ Border#AddNeonFrame">
+    <Setter Property="Background" Value="Black" />
+  </Style>
+
+  <Style Selector="Window.animations-disabled Button.dynamic-push /template/ Border#DynamicPushOuterRim, Window.animations-disabled Button.game-add-button.dynamic-push /template/ Border#AddNeonFrame">
+    <Setter Property="Transitions"><Transitions /></Setter>
+  </Style>
+
+  <Style Selector="Button.dynamic-push /template/ Border#DynamicPushDepth">
+    <Setter Property="Transitions">
+      <Transitions><DoubleTransition Property="Opacity" Duration="0:0:0.12" /></Transitions>
+    </Setter>
+  </Style>
+
+  <Style Selector="Button.dynamic-push.dynamic-push-returning /template/ Border#DynamicPushDepth">
+    <Setter Property="Transitions">
+      <Transitions><DoubleTransition Property="Opacity" Duration="0:0:0.06" /></Transitions>
+    </Setter>
+  </Style>
+
+  <Style Selector="Button.dynamic-push:pressed /template/ Border#DynamicPushDepth, Window:not(.animations-disabled) Button.dynamic-push.dynamic-push-down /template/ Border#DynamicPushDepth">
+    <Setter Property="Opacity" Value="0.5" />
+  </Style>
+
+  <Style Selector="Window.animations-disabled Button.dynamic-push /template/ Border#DynamicPushDepth">
+    <Setter Property="Transitions"><Transitions /></Setter>
   </Style>
 
   <Style Selector="Window.dynamic-push-disabled Button.dynamic-push">
@@ -272,6 +621,18 @@
   <Style Selector="Window.dynamic-push-disabled Button.dynamic-push:pressed">
     <Setter Property="Margin" Value="0" />
     <Setter Property="BorderThickness" Value="1" />
+  </Style>
+
+  <Style Selector="Window.dynamic-push-disabled Button.dynamic-push /template/ Border#DynamicPushDepth">
+    <Setter Property="Opacity" Value="0" />
+  </Style>
+
+  <Style Selector="Window.soft-shadow-disabled Button.dynamic-push /template/ Border#DynamicPushFace">
+    <Setter Property="BoxShadow" Value="0 0 0 0 #00000000" />
+  </Style>
+
+  <Style Selector="Window.soft-shadow-disabled Button.card-icon-button /template/ Border#DynamicPushFace">
+    <Setter Property="BoxShadow" Value="0 0 0 0 #00000000" />
   </Style>
 
   <Style Selector="Window.animations-disabled Button">
@@ -313,38 +674,28 @@
     <Setter Property="BoxShadow" Value="0 0 0 0 #00000000" />
   </Style>
 
-  <Style Selector="Button.notification-button">
-    <Setter Property="Padding" Value="0" />
-    <Setter Property="CornerRadius" Value="12" />
-    <Setter Property="Background" Value="#282523" />
-    <Setter Property="Foreground" Value="#EAE8E6" />
-    <Setter Property="BorderBrush" Value="#5A514C" />
+  <Style Selector="Border.notification-neon-frame">
+    <Setter Property="CornerRadius" Value="18" />
+    <Setter Property="Padding" Value="2" />
+    <Setter Property="Background" Value="{StaticResource NotificationNeonFrameBrush}" />
+    <Setter Property="BoxShadow" Value="0 0 7 1 #DEFF9A26, 0 0 19 3 #96FF6700, 0 0 34 5 #42FF5100" />
+  </Style>
+
+  <Style Selector="Window.soft-shadow-disabled Border.notification-neon-frame">
+    <Setter Property="BoxShadow" Value="0 0 0 0 #00000000" />
+  </Style>
+
+  <Style Selector="Border.notification-entry">
+    <Setter Property="Background" Value="#B91A1B20" />
+    <Setter Property="BorderBrush" Value="#865C4937" />
     <Setter Property="BorderThickness" Value="1" />
-    <Setter Property="Margin" Value="0" />
-    <Setter Property="Template">
-      <ControlTemplate>
-        <Border Background="{TemplateBinding Background}"
-                BorderBrush="{TemplateBinding BorderBrush}"
-                BorderThickness="{TemplateBinding BorderThickness}"
-                CornerRadius="{TemplateBinding CornerRadius}"
-                BoxShadow="0 1 4 0 #70000000">
-          <ContentPresenter Content="{TemplateBinding Content}"
-                            HorizontalAlignment="Center" VerticalAlignment="Center" />
-        </Border>
-      </ControlTemplate>
-    </Setter>
-  </Style>
-  <Style Selector="Button.notification-button:pointerover">
-    <Setter Property="Background" Value="#383330" />
-    <Setter Property="BorderBrush" Value="#766C65" />
-  </Style>
-  <Style Selector="Button.notification-button:pressed">
-    <Setter Property="Background" Value="#1C1917" />
-    <Setter Property="BorderBrush" Value="#5A514C" />
-  </Style>
-  <Style Selector="Border.notifications-popup">
     <Setter Property="CornerRadius" Value="12" />
-    <Setter Property="Padding" Value="0" />
+  </Style>
+
+  <Style Selector="TextBlock.notification-section-title">
+    <Setter Property="Foreground" Value="#FFC37D" />
+    <Setter Property="FontSize" Value="11" />
+    <Setter Property="FontWeight" Value="SemiBold" />
   </Style>
 
   <Style Selector="Window.soft-shadow-disabled Border.game-card">
@@ -356,12 +707,69 @@
   </Style>
 
   <Style Selector="Border.navi-panel">
-    <Setter Property="CornerRadius" Value="0,0,24,24" />
-    <Setter Property="BorderBrush" Value="#81512B" />
-    <Setter Property="BorderThickness" Value="1" />
-    <Setter Property="Background" Value="{StaticResource GlassSurfaceBrush}" />
-    <Setter Property="BoxShadow" Value="0 8 25 3 #713F1805, 0 2 8 0 #70F5751B" />
+    <Setter Property="Background" Value="Transparent" />
     <Setter Property="ClipToBounds" Value="True" />
+    <Setter Property="Transitions">
+      <Transitions>
+        <DoubleTransition Property="Height" Duration="0:0:0.2" Easing="CubicEaseOut" />
+        <DoubleTransition Property="Opacity" Duration="0:0:0.2" />
+      </Transitions>
+    </Setter>
+  </Style>
+
+  <Style Selector="Grid.navi-glow-host">
+    <Setter Property="Transitions">
+      <Transitions>
+        <DoubleTransition Property="Height" Duration="0:0:0.2" Easing="CubicEaseOut" />
+        <DoubleTransition Property="Opacity" Duration="0:0:0.2" />
+      </Transitions>
+    </Setter>
+  </Style>
+
+  <Style Selector="Grid.navi-glow-content">
+    <Setter Property="Transitions">
+      <Transitions><DoubleTransition Property="Opacity" Duration="0:0:0.12" /></Transitions>
+    </Setter>
+  </Style>
+
+  <Style Selector="Path.navi-glow-frame">
+    <Setter Property="Stroke" Value="#FFFF8724" />
+    <Setter Property="StrokeThickness" Value="6" />
+    <Setter Property="Effect"><BlurEffect Radius="8" /></Setter>
+  </Style>
+
+  <Style Selector="Path.navi-glow-frame.diffuse">
+    <Setter Property="Stroke" Value="#D0FF5205" />
+    <Setter Property="StrokeThickness" Value="10" />
+    <Setter Property="Effect"><BlurEffect Radius="16" /></Setter>
+  </Style>
+
+  <Style Selector="Ellipse.navi-corner-glow">
+    <Setter Property="Fill">
+      <RadialGradientBrush>
+        <GradientStop Color="#FFFFD778" Offset="0" />
+        <GradientStop Color="#FFFF7A0D" Offset="0.35" />
+        <GradientStop Color="#00FF4B00" Offset="1" />
+      </RadialGradientBrush>
+    </Setter>
+    <Setter Property="Effect"><BlurEffect Radius="4" /></Setter>
+  </Style>
+
+  <Style Selector="Grid.navi-collapsed-handle">
+    <Setter Property="Opacity" Value="1" />
+    <Setter Property="Transitions">
+      <Transitions><DoubleTransition Property="Opacity" Duration="0:0:0.12" /></Transitions>
+    </Setter>
+  </Style>
+
+  <Style Selector="Grid.navi-collapsed-handle.expanded">
+    <Setter Property="Opacity" Value="0" />
+  </Style>
+
+  <Style Selector="Grid.navi-expanded-content">
+    <Setter Property="Transitions">
+      <Transitions><DoubleTransition Property="Opacity" Duration="0:0:0.12" /></Transitions>
+    </Setter>
   </Style>
 
   <Style Selector="Window.animations-disabled Border.navi-hover-overlay">
@@ -376,37 +784,100 @@
     </Setter>
   </Style>
 
+  <Style Selector="Window.animations-disabled Grid.navi-glow-host">
+    <Setter Property="Transitions"><Transitions /></Setter>
+  </Style>
+
+  <Style Selector="Window.animations-disabled Grid.navi-glow-content">
+    <Setter Property="Transitions"><Transitions /></Setter>
+  </Style>
+
+  <Style Selector="Window.animations-disabled Grid.navi-collapsed-handle">
+    <Setter Property="Transitions"><Transitions /></Setter>
+  </Style>
+
+  <Style Selector="Window.animations-disabled Grid.navi-expanded-content">
+    <Setter Property="Transitions"><Transitions /></Setter>
+  </Style>
+
   <Style Selector="Button.navi-action">
-    <Setter Property="Width" Value="91" />
+    <Setter Property="Width" Value="86" />
     <Setter Property="Height" Value="53" />
     <Setter Property="Padding" Value="4" />
-    <Setter Property="CornerRadius" Value="12" />
-    <Setter Property="Background" Value="{StaticResource GlassControlBrush}" />
-    <Setter Property="BorderBrush" Value="#806B5A50" />
+    <Setter Property="CornerRadius" Value="16" />
+    <Setter Property="Background" Value="{StaticResource LiquidGlassButtonBrush}" />
+    <Setter Property="BorderBrush" Value="#D9C18F66" />
     <Setter Property="BorderThickness" Value="1,1,1,3" />
+    <Setter Property="FocusAdorner" Value="{StaticResource RoundedButtonFocusAdornerTemplate}" />
     <Setter Property="HorizontalContentAlignment" Value="Center" />
     <Setter Property="VerticalContentAlignment" Value="Center" />
   </Style>
 
   <Style Selector="Button.navi-action:pointerover">
-    <Setter Property="Background" Value="#3A2B20" />
-    <Setter Property="BorderBrush" Value="#B56B30" />
+    <Setter Property="Background" Value="{StaticResource LiquidGlassButtonHoverBrush}" />
+    <Setter Property="BorderBrush" Value="#FFFFD075" />
   </Style>
 
-  <Style Selector="Button.navi-action.accent-action">
-    <Setter Property="Background" Value="{StaticResource AccentBrush}" />
-    <Setter Property="BorderBrush" Value="{StaticResource AccentPressedBrush}" />
-    <Setter Property="Foreground" Value="#17120F" />
+  <Style Selector="Button.navi-action:pressed">
+    <Setter Property="Background" Value="{StaticResource LiquidGlassButtonActiveBrush}" />
+    <Setter Property="BorderBrush" Value="#FFFFC05A" />
+    <Setter Property="BorderThickness" Value="1" />
   </Style>
 
-  <Style Selector="Button.navi-action.accent-action:pointerover">
-    <Setter Property="Background" Value="#FFA13D" />
-    <Setter Property="BorderBrush" Value="#FFC277" />
+  <Style Selector="Window:not(.animations-disabled) Button.navi-action.dynamic-push-down">
+    <Setter Property="BorderThickness" Value="1" />
   </Style>
 
-  <Style Selector="Button.navi-action.accent-action:pressed">
-    <Setter Property="Background" Value="{StaticResource AccentPressedBrush}" />
-    <Setter Property="BorderBrush" Value="{StaticResource AccentPressedBrush}" />
+  <Style Selector="Button.navi-action.navi-add-action">
+    <Setter Property="Background" Value="{StaticResource LiquidGlassButtonActiveBrush}" />
+    <Setter Property="BorderBrush" Value="#FFFFA327" />
+    <Setter Property="Foreground" Value="#FFFFE3A0" />
+  </Style>
+
+  <Style Selector="Button.navi-action.navi-add-action:pointerover">
+    <Setter Property="Background" Value="#EE78340D" />
+    <Setter Property="BorderBrush" Value="#FFFFD075" />
+  </Style>
+
+  <Style Selector="Button.navi-action.navi-add-action:pressed">
+    <Setter Property="Background" Value="#E83A1908" />
+    <Setter Property="BorderBrush" Value="#FFFFC05A" />
+  </Style>
+
+  <Style Selector="Button.navi-action:pointerover /template/ Border#DynamicPushFace">
+    <Setter Property="BorderBrush" Value="#FFFFD075" />
+  </Style>
+
+  <Style Selector="Button.navi-action /template/ Border#DynamicPushOuterRim">
+    <Setter Property="BorderBrush" Value="#FFFF8F16" />
+    <Setter Property="BoxShadow" Value="0 0 8 1 #70FF6500" />
+  </Style>
+
+  <Style Selector="Button.navi-action.navi-add-action /template/ Border#DynamicPushOuterRim">
+    <Setter Property="BoxShadow" Value="0 0 15 2 #BFFF6500" />
+  </Style>
+
+  <Style Selector="Button.navi-action:pointerover /template/ Border#DynamicPushOuterRim">
+    <Setter Property="BorderBrush" Value="#FFFFC45B" />
+    <Setter Property="BoxShadow" Value="0 0 18 2 #BFFF6500" />
+  </Style>
+
+  <Style Selector="Window.soft-shadow-disabled Button.navi-action /template/ Border#DynamicPushOuterRim">
+    <Setter Property="BoxShadow" Value="0 0 0 0 #00000000" />
+  </Style>
+
+  <Style Selector="Window.dynamic-push-disabled Button.navi-action">
+    <Setter Property="BorderThickness" Value="1" />
+  </Style>
+
+  <Style Selector="Window.soft-shadow-disabled Path.navi-glow-frame">
+    <Setter Property="Effect" Value="{x:Null}" />
+    <Setter Property="Opacity" Value="0" />
+  </Style>
+
+  <Style Selector="Window.soft-shadow-disabled Ellipse.navi-corner-glow">
+    <Setter Property="Effect" Value="{x:Null}" />
+    <Setter Property="Opacity" Value="0" />
   </Style>
 
   <Style Selector="Button.navi-outline-action:pointerover Path">
@@ -416,6 +887,13 @@
   <Style Selector="TextBlock.navi-caption">
     <Setter Property="FontSize" Value="10" />
     <Setter Property="LetterSpacing" Value="2.2" />
+    <Setter Property="Foreground" Value="#FFF9F5" />
+  </Style>
+
+  <Style Selector="TextBlock.navi-collapsed-caption">
+    <Setter Property="FontSize" Value="9" />
+    <Setter Property="LetterSpacing" Value="2.2" />
+    <Setter Property="Foreground" Value="#E5F5EFEC" />
   </Style>
 
   <Style Selector="Border.quick-nav">
@@ -460,8 +938,8 @@
   </Style>
 
   <Style Selector="Button.nav-button.selected">
-    <Setter Property="Background" Value="{StaticResource GlassSelectedBrush}" />
-    <Setter Property="BorderBrush" Value="#905A2B" />
+    <Setter Property="Background" Value="{StaticResource LiquidGlassButtonActiveBrush}" />
+    <Setter Property="BorderBrush" Value="#E6AA6337" />
     <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
   </Style>
 
@@ -469,39 +947,95 @@
     <Setter Property="Width" Value="40" />
     <Setter Property="Height" Value="40" />
     <Setter Property="Padding" Value="0" />
-    <Setter Property="CornerRadius" Value="9" />
-    <Setter Property="Background" Value="#252321" />
-    <Setter Property="BorderBrush" Value="#38332E" />
-    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="14" />
+    <Setter Property="FocusAdorner" Value="{StaticResource RoundedButtonFocusAdornerTemplate}" />
+    <Setter Property="Background" Value="{StaticResource LiquidGlassButtonBrush}" />
+    <Setter Property="BorderBrush" Value="#A58B8790" />
+    <Setter Property="BorderThickness" Value="1,1,1,3" />
+  </Style>
+
+  <Style Selector="Button.card-icon-button:pointerover">
+    <Setter Property="Background" Value="{StaticResource LiquidGlassButtonHoverBrush}" />
+    <Setter Property="BorderBrush" Value="#E6D1A76D" />
+  </Style>
+
+  <Style Selector="Button.card-icon-button.active">
+    <Setter Property="Background" Value="{StaticResource LiquidGlassButtonActiveBrush}" />
+    <Setter Property="BorderBrush" Value="#FFFFA327" />
+    <Setter Property="Foreground" Value="#FFD99D" />
+  </Style>
+
+  <Style Selector="Button.card-icon-button.active /template/ Border#DynamicPushOuterRim">
+    <Setter Property="BorderBrush" Value="#FFFFA327" />
+  </Style>
+
+  <Style Selector="Button.card-icon-button.active /template/ Border#DynamicPushFace">
+    <Setter Property="BorderBrush" Value="#FFFFC869" />
   </Style>
 
   <Style Selector="Button.card-icon-button:disabled">
-    <Setter Property="Background" Value="#252321" />
+    <Setter Property="Background" Value="#211F1D" />
     <Setter Property="BorderBrush" Value="#38332E" />
     <Setter Property="Opacity" Value="0.8" />
   </Style>
 
   <Style Selector="Button.card-icon-button:pointerover Path">
-    <Setter Property="Stroke" Value="{StaticResource AccentBrush}" />
+    <Setter Property="Stroke" Value="#FFD89A" />
+  </Style>
+
+  <Style Selector="Button.card-icon-button:pointerover Ellipse">
+    <Setter Property="Fill" Value="#FFD89A" />
+  </Style>
+
+  <Style Selector="Button.card-icon-button.active Path">
+    <Setter Property="Stroke" Value="#FFFFE3A0" />
+  </Style>
+
+  <Style Selector="Button.card-icon-button.active Ellipse">
+    <Setter Property="Fill" Value="#FFFFE3A0" />
   </Style>
 
   <Style Selector="Button.mod-library-entry-button">
     <Setter Property="Padding" Value="0" />
-    <Setter Property="CornerRadius" Value="8" />
-    <Setter Property="BorderThickness" Value="0" />
-    <Setter Property="Background" Value="Transparent" />
-    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="CornerRadius" Value="14" />
+    <Setter Property="FocusAdorner" Value="{StaticResource RoundedButtonFocusAdornerTemplate}" />
+    <Setter Property="BorderThickness" Value="1,1,1,3" />
+    <Setter Property="Background" Value="{StaticResource LiquidGlassButtonActiveBrush}" />
+    <Setter Property="BorderBrush" Value="#FFFFA327" />
     <Setter Property="HorizontalContentAlignment" Value="Center" />
     <Setter Property="VerticalContentAlignment" Value="Center" />
     <Setter Property="Margin" Value="0" />
   </Style>
+
+  <Style Selector="Button.mod-library-entry-button:pointerover">
+    <Setter Property="Background" Value="#EE78340D" />
+    <Setter Property="BorderBrush" Value="#FFFFD075" />
+  </Style>
+
+  <Style Selector="Button.mod-library-entry-button:pressed">
+    <Setter Property="Background" Value="#E83A1908" />
+    <Setter Property="BorderBrush" Value="#FFFFC05A" />
+  </Style>
+
+  <Style Selector="Button.card-icon-button.dynamic-push:pressed, Button.mod-library-entry-button.dynamic-push:pressed, Window:not(.animations-disabled) Button.card-icon-button.dynamic-push.dynamic-push-down, Window:not(.animations-disabled) Button.mod-library-entry-button.dynamic-push.dynamic-push-down">
+    <Setter Property="BorderThickness" Value="1" />
+  </Style>
+
+  <Style Selector="Button.mod-library-entry-button /template/ Border#DynamicPushOuterRim">
+    <Setter Property="BorderBrush" Value="#FFFF8F16" />
+  </Style>
+
+  <Style Selector="Button.mod-library-entry-button:pointerover /template/ Border#DynamicPushOuterRim">
+    <Setter Property="BorderBrush" Value="#FFFFC45B" />
+  </Style>
+
   <Style Selector="Window.dynamic-push-disabled Button.mod-library-entry-button">
     <Setter Property="Margin" Value="0" />
   </Style>
   <Style Selector="Border.mod-library-entry-shell">
     <Setter Property="Width" Value="50" />
-    <Setter Property="Height" Value="36" />
-    <Setter Property="CornerRadius" Value="9" />
+    <Setter Property="Height" Value="50" />
+    <Setter Property="CornerRadius" Value="14" />
     <Setter Property="VerticalAlignment" Value="Center" />
     <Setter Property="HorizontalAlignment" Value="Center" />
     <Setter Property="ClipToBounds" Value="False" />
@@ -515,13 +1049,14 @@
   <Style Selector="Border.mod-library-entry-enabled">
     <Setter Property="Background">
       <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,100%">
-        <GradientStop Color="#49301D" Offset="0" />
-        <GradientStop Color="#25170E" Offset="1" />
+        <GradientStop Color="#A34B1B" Offset="0" />
+        <GradientStop Color="#65310F" Offset="0.5" />
+        <GradientStop Color="#3D1D0A" Offset="1" />
       </LinearGradientBrush>
     </Setter>
-    <Setter Property="BorderBrush" Value="#D97920" />
+    <Setter Property="BorderBrush" Value="#FFFF8F16" />
     <Setter Property="BorderThickness" Value="1" />
-    <Setter Property="BoxShadow" Value="0 0 10 1 #A0F58B29, 0 0 3 0 #D0FFB067" />
+    <Setter Property="BoxShadow" Value="0 4 12 0 #85000000, 0 0 15 2 #BFFF6500" />
   </Style>
   <Style Selector="Border.mod-library-entry-enabled:pointerover">
     <Setter Property="Background">
@@ -530,8 +1065,8 @@
         <GradientStop Color="#35200F" Offset="1" />
       </LinearGradientBrush>
     </Setter>
-    <Setter Property="BorderBrush" Value="#FFAA5A" />
-    <Setter Property="BoxShadow" Value="0 0 16 2 #C0F58B29, 0 0 5 1 #E0FFB067" />
+    <Setter Property="BorderBrush" Value="#FFFFD075" />
+    <Setter Property="BoxShadow" Value="0 5 15 1 #90000000, 0 0 24 3 #DFFF6500" />
   </Style>
   <Style Selector="Border.mod-library-entry-disabled">
     <Setter Property="Background">
@@ -558,52 +1093,124 @@
     <Setter Property="Width" Value="150" />
     <Setter Property="Height" Value="38" />
     <Setter Property="Padding" Value="0" />
-    <Setter Property="CornerRadius" Value="8" />
-    <Setter Property="Background">
-      <LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%">
-        <GradientStop Color="#B64108" Offset="0" />
-        <GradientStop Color="#E75B05" Offset="0.5" />
-        <GradientStop Color="#FF8700" Offset="0.86" />
-        <GradientStop Color="#FFB629" Offset="1" />
-      </LinearGradientBrush>
-    </Setter>
-    <Setter Property="Foreground" Value="#17120F" />
-    <Setter Property="BorderBrush" Value="#FF9C39" />
-    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="17" />
+    <Setter Property="Foreground" Value="#FFF8F2" />
     <Setter Property="Template">
       <ControlTemplate>
-        <Border Background="{TemplateBinding Background}"
-                BorderBrush="{TemplateBinding BorderBrush}"
-                BorderThickness="{TemplateBinding BorderThickness}"
-                CornerRadius="{TemplateBinding CornerRadius}"
-                BoxShadow="0 0 7 1 #B0FF780C, 0 3 6 0 #90200A00">
-          <Grid>
-            <Border Height="5" Margin="3,2,3,0"
-                    VerticalAlignment="Top" CornerRadius="5"
-                    Background="#55FFBE78" />
-            <Border Height="1" Width="13" Margin="5,3,0,0"
-                    HorizontalAlignment="Left" VerticalAlignment="Top"
-                    CornerRadius="1" Background="#FFFFE3BA" />
-            <ContentPresenter Content="{TemplateBinding Content}"
-                              HorizontalAlignment="Center" VerticalAlignment="Center" />
+        <Grid ClipToBounds="False">
+          <Border x:Name="AddNeonFrame"
+                  CornerRadius="17"
+                  BorderThickness="1.3"
+                  Background="Transparent">
+            <Border.BorderBrush>
+              <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,100%">
+                <GradientStop Color="#FFFFA83A" Offset="0" />
+                <GradientStop Color="#B0A8480C" Offset="0.4" />
+                <GradientStop Color="#70FFE2C8" Offset="0.5" />
+                <GradientStop Color="#C0C65210" Offset="0.7" />
+                <GradientStop Color="#FFFF8A1F" Offset="1" />
+              </LinearGradientBrush>
+            </Border.BorderBrush>
+          </Border>
+          <Border x:Name="DynamicPushDepth"
+                  Margin="3,8,3,3"
+                  CornerRadius="14"
+                  Background="#E3211008"
+                  BorderBrush="#805A351F"
+                  BorderThickness="1" />
+          <Grid x:Name="DynamicPushMovingFace">
+            <Border x:Name="AddGlassBody"
+                    Margin="3,3,3,8"
+                    CornerRadius="14"
+                    BorderThickness="1"
+                    BorderBrush="#50E8D6C8"
+                    ClipToBounds="True">
+              <Border.Background>
+                <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,100%">
+                  <GradientStop Color="#F03A2F2B" Offset="0" />
+                  <GradientStop Color="#F0181210" Offset="0.5" />
+                  <GradientStop Color="#F01F1008" Offset="1" />
+                </LinearGradientBrush>
+              </Border.Background>
+              <Grid ColumnDefinitions="Auto,Auto,*">
+                <Grid x:Name="AddInnerGlow" Grid.ColumnSpan="3" Opacity="0.85" IsHitTestVisible="False">
+                  <Border Height="7" VerticalAlignment="Bottom">
+                    <Border.Background>
+                      <LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%">
+                        <GradientStop Color="#00FF7A12" Offset="0" />
+                        <GradientStop Color="#80FF7A12" Offset="1" />
+                      </LinearGradientBrush>
+                    </Border.Background>
+                  </Border>
+                  <Border Width="44" HorizontalAlignment="Right">
+                    <Border.Background>
+                      <RadialGradientBrush Center="100%,100%" GradientOrigin="100%,100%" RadiusX="100%" RadiusY="100%">
+                        <GradientStop Color="#A0FF8A1F" Offset="0" />
+                        <GradientStop Color="#00FF8A1F" Offset="1" />
+                      </RadialGradientBrush>
+                    </Border.Background>
+                  </Border>
+                  <Border Width="22" HorizontalAlignment="Left">
+                    <Border.Background>
+                      <RadialGradientBrush Center="0%,100%" GradientOrigin="0%,100%" RadiusX="100%" RadiusY="100%">
+                        <GradientStop Color="#50FF8A1F" Offset="0" />
+                        <GradientStop Color="#00FF8A1F" Offset="1" />
+                      </RadialGradientBrush>
+                    </Border.Background>
+                  </Border>
+                </Grid>
+                <Border Grid.ColumnSpan="3" Height="9" Margin="4,1,4,0" VerticalAlignment="Top"
+                        CornerRadius="12,12,4,4" IsHitTestVisible="False">
+                  <Border.Background>
+                    <LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%">
+                      <GradientStop Color="#30FFFFFF" Offset="0" />
+                      <GradientStop Color="#00FFFFFF" Offset="1" />
+                    </LinearGradientBrush>
+                  </Border.Background>
+                </Border>
+                <Border Grid.Column="0" Width="24" Height="24" Margin="7,0,0,0"
+                        CornerRadius="8" BorderThickness="1" BorderBrush="#B0FF9A3A"
+                        VerticalAlignment="Center">
+                  <Border.Background>
+                    <LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%">
+                      <GradientStop Color="#55FFB070" Offset="0" />
+                      <GradientStop Color="#50602A0A" Offset="0.45" />
+                      <GradientStop Color="#70A04A0E" Offset="1" />
+                    </LinearGradientBrush>
+                  </Border.Background>
+                  <Canvas Width="12" Height="12" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <Rectangle Canvas.Left="5" Canvas.Top="0.5" Width="2" Height="11" RadiusX="1" RadiusY="1" Fill="#FFB524" />
+                    <Rectangle Canvas.Left="0.5" Canvas.Top="5" Width="11" Height="2" RadiusX="1" RadiusY="1" Fill="#FFB524" />
+                  </Canvas>
+                </Border>
+                <Border Grid.Column="1" Width="1" Margin="9,6" Background="#38E8D6C8" />
+                <ContentPresenter Grid.Column="2" Content="{TemplateBinding Content}"
+                                  Foreground="{TemplateBinding Foreground}"
+                                  HorizontalAlignment="Center" VerticalAlignment="Center" />
+              </Grid>
+            </Border>
           </Grid>
-        </Border>
+        </Grid>
       </ControlTemplate>
     </Setter>
   </Style>
 
-  <Style Selector="Button.game-add-button:pointerover">
-    <Setter Property="Background" Value="#D96814" />
-    <Setter Property="BorderBrush" Value="#FFB052" />
+  <Style Selector="Button.game-add-button:pointerover /template/ Border#AddGlassBody">
+    <Setter Property="BorderBrush" Value="#88F0E0D0" />
   </Style>
 
-  <Style Selector="Button.game-add-button:pressed">
-    <Setter Property="Background" Value="#B74E0A" />
-    <Setter Property="BorderBrush" Value="#FF9A32" />
+  <Style Selector="Button.game-add-button:pointerover /template/ Grid#AddInnerGlow">
+    <Setter Property="Opacity" Value="1" />
   </Style>
 
+  <Style Selector="Button.game-add-button:pressed /template/ Grid#AddInnerGlow">
+    <Setter Property="Opacity" Value="0.5" />
+  </Style>
+
+  <Style Selector="Button.game-add-button:pointerover /template/ Border#AddNeonFrame">
+    <Setter Property="BorderBrush" Value="#FFFFA040" />
+  </Style>
   <Style Selector="Button.mod-reverify-button">
-    <Setter Property="Padding" Value="0" />
     <Setter Property="CornerRadius" Value="9" />
     <Setter Property="Background">
       <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,100%">
@@ -613,50 +1220,38 @@
     </Setter>
     <Setter Property="Foreground" Value="#FFFFFF" />
     <Setter Property="BorderBrush" Value="#FFC080" />
-    <Setter Property="BorderThickness" Value="1" />
-    <Setter Property="Margin" Value="0" />
-    <Setter Property="Template">
-      <ControlTemplate>
-        <Border Background="{TemplateBinding Background}"
-                BorderBrush="{TemplateBinding BorderBrush}"
-                BorderThickness="{TemplateBinding BorderThickness}"
-                CornerRadius="{TemplateBinding CornerRadius}"
-                ClipToBounds="False"
-                BoxShadow="0 0 12 1 #A0FF8A24, 0 0 4 0 #E0FFB067">
-          <ContentPresenter Content="{TemplateBinding Content}"
-                            HorizontalAlignment="Center" VerticalAlignment="Center" />
-        </Border>
-      </ControlTemplate>
-    </Setter>
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
   </Style>
   <Style Selector="Button.mod-reverify-button:pointerover">
     <Setter Property="BorderBrush" Value="#FFD09C" />
   </Style>
-  <Style Selector="Button.mod-reverify-button:pressed">
-    <Setter Property="BorderBrush" Value="#FFC080" />
-  </Style>
   <Style Selector="Border.mod-reverify-label">
-    <Setter Property="Width" Value="0" />
-    <Setter Property="Height" Value="30" />
+    <Setter Property="Width" Value="82" />
+    <Setter Property="Height" Value="32" />
     <Setter Property="Opacity" Value="0" />
+    <Setter Property="RenderTransform" Value="translateX(-8px)" />
     <Setter Property="HorizontalAlignment" Value="Left" />
     <Setter Property="VerticalAlignment" Value="Center" />
     <Setter Property="Margin" Value="34,0,0,0" />
-    <Setter Property="CornerRadius" Value="0,9,9,0" />
+    <Setter Property="CornerRadius" Value="0,8,8,0" />
     <Setter Property="Background" Value="#F02A1D11" />
     <Setter Property="BorderBrush" Value="#FF9A36" />
     <Setter Property="BorderThickness" Value="1" />
     <Setter Property="BoxShadow" Value="0 0 8 1 #70FF8A24" />
   </Style>
-  <Style Selector="Grid.mod-reverify-host:pointerover Border.mod-reverify-label">
-    <Setter Property="Width" Value="92" />
+  <Style Selector="Grid.mod-reverify-host.mod-reverify-hovered Border.mod-reverify-label">
     <Setter Property="Opacity" Value="1" />
+    <Setter Property="RenderTransform" Value="translateX(0px)" />
+  </Style>
+  <Style Selector="Grid.mod-reverify-host.mod-reverify-hovered">
+    <Setter Property="ZIndex" Value="2" />
   </Style>
   <Style Selector="Grid.mod-reverify-host Border.mod-reverify-label">
     <Setter Property="Transitions">
       <Transitions>
-        <DoubleTransition Property="Width" Duration="0:0:0.25" Easing="CubicEaseOut" />
         <DoubleTransition Property="Opacity" Duration="0:0:0.18" />
+        <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.22" Easing="CubicEaseOut" />
       </Transitions>
     </Setter>
   </Style>
@@ -712,6 +1307,174 @@
     <Setter Property="BorderBrush" Value="#842F33" />
   </Style>
 
+  <Style Selector="Button.notification-action">
+    <Setter Property="MinHeight" Value="36" />
+    <Setter Property="Padding" Value="10,3" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="FontSize" Value="11" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
+
+  <Style Selector="Button.notification-action.blue-action, Button.notification-action.blue-action:pointerover, Button.notification-action.blue-action:pressed">
+    <Setter Property="Background" Value="{StaticResource NotificationBlueGlassBrush}" />
+    <Setter Property="BorderBrush" Value="#AB76B9EF" />
+    <Setter Property="Foreground" Value="#F5FAFF" />
+  </Style>
+
+  <Style Selector="Button.notification-action.green-action, Button.notification-action.green-action:pointerover, Button.notification-action.green-action:pressed">
+    <Setter Property="Background" Value="{StaticResource NotificationGreenGlassBrush}" />
+    <Setter Property="BorderBrush" Value="#A967C99B" />
+    <Setter Property="Foreground" Value="#F5FFF9" />
+  </Style>
+
+  <Style Selector="Button.notification-action.destructive-action, Button.notification-action.destructive-action:pointerover, Button.notification-action.destructive-action:pressed">
+    <Setter Property="Background" Value="{StaticResource NotificationRedGlassBrush}" />
+    <Setter Property="BorderBrush" Value="#B0EF888D" />
+    <Setter Property="Foreground" Value="#FFF5F6" />
+  </Style>
+
+  <Style Selector="Button.notification-action.blue-action:pointerover, Button.notification-action.blue-action:pressed">
+    <Setter Property="BorderBrush" Value="#D98BCCFF" />
+  </Style>
+  <Style Selector="Button.notification-action.blue-action:pointerover /template/ Border#DynamicPushFace">
+    <Setter Property="BorderBrush" Value="#D98BCCFF" />
+  </Style>
+
+  <Style Selector="Button.notification-action.green-action:pointerover, Button.notification-action.green-action:pressed">
+    <Setter Property="BorderBrush" Value="#D987E2B5" />
+  </Style>
+  <Style Selector="Button.notification-action.green-action:pointerover /template/ Border#DynamicPushFace">
+    <Setter Property="BorderBrush" Value="#D987E2B5" />
+  </Style>
+
+  <Style Selector="Button.notification-action.destructive-action:pointerover, Button.notification-action.destructive-action:pressed">
+    <Setter Property="BorderBrush" Value="#E1FFA2A7" />
+  </Style>
+  <Style Selector="Button.notification-action.destructive-action:pointerover /template/ Border#DynamicPushFace">
+    <Setter Property="BorderBrush" Value="#E1FFA2A7" />
+  </Style>
+
+  <Style Selector="Button.notification-action /template/ Border#DynamicPushDepth">
+    <Setter Property="BorderBrush" Value="#404A6070" />
+  </Style>
+
+  <Style Selector="Button.notification-action /template/ Border#DynamicPushReflection, Button.notification-action /template/ Border#DynamicPushInnerHighlight, Button.notification-action /template/ Border#DynamicPushTopGlint">
+    <Setter Property="Opacity" Value="0" />
+  </Style>
+
+  <Style Selector="Button.notification-action.blue-action:disabled, Button.notification-action.green-action:disabled, Button.notification-action.destructive-action:disabled">
+    <Setter Property="Background" Value="#B51A2026" />
+    <Setter Property="BorderBrush" Value="#7054616E" />
+    <Setter Property="Foreground" Value="#A6A9B5C0" />
+  </Style>
+
+  <!-- Glossy neon pill actions shared by game/mod dialogs and SORT: orange acts, red declines. -->
+  <Style Selector="Button.neon-pill">
+    <Setter Property="MinHeight" Value="44" />
+    <Setter Property="Padding" Value="14,0" />
+    <Setter Property="CornerRadius" Value="13" />
+    <Setter Property="Foreground" Value="#FFFFFFFF" />
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="FontWeight" Value="Bold" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
+  <Style Selector="Button.neon-pill.compact">
+    <Setter Property="MinHeight" Value="36" />
+    <Setter Property="Padding" Value="12,0" />
+    <Setter Property="FontSize" Value="11" />
+  </Style>
+  <Style Selector="Button.neon-pill StackPanel.neon-pill-content">
+    <Setter Property="Orientation" Value="Horizontal" />
+    <Setter Property="Spacing" Value="9" />
+    <Setter Property="HorizontalAlignment" Value="Center" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+  <Style Selector="Button.neon-pill.compact StackPanel.neon-pill-content">
+    <Setter Property="Spacing" Value="7" />
+  </Style>
+  <Style Selector="Button.neon-pill Path.neon-pill-icon">
+    <Setter Property="Width" Value="18" />
+    <Setter Property="Height" Value="18" />
+    <Setter Property="Stretch" Value="Uniform" />
+    <Setter Property="Stroke" Value="#FFFFFFFF" />
+    <Setter Property="StrokeThickness" Value="2" />
+    <Setter Property="StrokeLineCap" Value="Round" />
+    <Setter Property="StrokeJoin" Value="Round" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+  <Style Selector="Button.neon-pill.compact Path.neon-pill-icon">
+    <Setter Property="Width" Value="14" />
+    <Setter Property="Height" Value="14" />
+    <Setter Property="StrokeThickness" Value="1.8" />
+  </Style>
+  <Style Selector="Button.neon-pill TextBlock">
+    <Setter Property="LetterSpacing" Value="0.5" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+  <!-- The gloss lives in the full-width gradient; the padded inner glass layers would show as a center capsule. -->
+  <Style Selector="Button.neon-pill /template/ Border#DynamicPushReflection, Button.neon-pill /template/ Border#DynamicPushInnerHighlight, Button.platform-picker /template/ Border#DynamicPushReflection, Button.platform-picker /template/ Border#DynamicPushInnerHighlight">
+    <Setter Property="Opacity" Value="0" />
+  </Style>
+
+  <Style Selector="Button.neon-pill.neon-orange">
+    <Setter Property="Background" Value="{StaticResource NeonPillOrangeBrush}" />
+    <Setter Property="BorderBrush" Value="#FFFFB967" />
+  </Style>
+  <Style Selector="Button.neon-pill.neon-orange:pointerover">
+    <Setter Property="Background" Value="{StaticResource NeonPillOrangeHoverBrush}" />
+    <Setter Property="BorderBrush" Value="#FFFFCE8A" />
+  </Style>
+  <Style Selector="Button.neon-pill.neon-orange:pressed">
+    <Setter Property="Background" Value="{StaticResource NeonPillOrangePressedBrush}" />
+    <Setter Property="BorderBrush" Value="#FFFFA94D" />
+  </Style>
+  <Style Selector="Button.neon-pill.neon-orange /template/ Border#DynamicPushFace">
+    <Setter Property="BoxShadow" Value="0 0 14 1 #A6FF6A00, 0 0 3 0 #C0FFA040" />
+  </Style>
+  <Style Selector="Button.neon-pill.neon-orange:pointerover /template/ Border#DynamicPushFace">
+    <Setter Property="BorderBrush" Value="#FFFFCE8A" />
+    <Setter Property="BoxShadow" Value="0 0 20 2 #C8FF7200, 0 0 4 0 #E0FFB050" />
+  </Style>
+  <Style Selector="Button.neon-pill.neon-orange /template/ Border#DynamicPushDepth">
+    <Setter Property="BorderBrush" Value="#A07A3208" />
+  </Style>
+
+  <Style Selector="Button.neon-pill.neon-red">
+    <Setter Property="Background" Value="{StaticResource NeonPillRedBrush}" />
+    <Setter Property="BorderBrush" Value="#FFFF7D85" />
+  </Style>
+  <Style Selector="Button.neon-pill.neon-red:pointerover">
+    <Setter Property="Background" Value="{StaticResource NeonPillRedHoverBrush}" />
+    <Setter Property="BorderBrush" Value="#FFFF9CA2" />
+  </Style>
+  <Style Selector="Button.neon-pill.neon-red:pressed">
+    <Setter Property="Background" Value="{StaticResource NeonPillRedPressedBrush}" />
+    <Setter Property="BorderBrush" Value="#FFF0636B" />
+  </Style>
+  <Style Selector="Button.neon-pill.neon-red /template/ Border#DynamicPushFace">
+    <Setter Property="BoxShadow" Value="0 0 14 1 #A6FF1E2E, 0 0 3 0 #C0FF6670" />
+  </Style>
+  <Style Selector="Button.neon-pill.neon-red:pointerover /template/ Border#DynamicPushFace">
+    <Setter Property="BorderBrush" Value="#FFFF9CA2" />
+    <Setter Property="BoxShadow" Value="0 0 20 2 #C8FF2434, 0 0 4 0 #E0FF7880" />
+  </Style>
+  <Style Selector="Button.neon-pill.neon-red /template/ Border#DynamicPushDepth">
+    <Setter Property="BorderBrush" Value="#A0700A12" />
+  </Style>
+
+  <Style Selector="Button.neon-pill:disabled">
+    <Setter Property="Opacity" Value="0.72" />
+  </Style>
+  <Style Selector="Button.neon-pill:disabled /template/ Border#DynamicPushFace">
+    <Setter Property="BoxShadow" Value="0 0 0 0 #00000000" />
+  </Style>
+  <Style Selector="Window.soft-shadow-disabled Button.neon-pill /template/ Border#DynamicPushFace">
+    <Setter Property="BoxShadow" Value="0 0 0 0 #00000000" />
+  </Style>
+
   <Style Selector="Button.engine-button">
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderThickness" Value="0" />
@@ -737,6 +1500,20 @@
       </Transitions>
     </Setter>
   </Style>
+  <Style Selector="controls|ScanPreviewRing.compatibility-ring">
+    <Setter Property="Transitions">
+      <Transitions>
+        <DoubleTransition Property="Value" Duration="0:0:0.42" />
+        <ColorTransition Property="RingColor" Duration="0:0:0.42" />
+        <DoubleTransition Property="Width" Duration="0:0:0.22" />
+        <DoubleTransition Property="Height" Duration="0:0:0.22" />
+        <DoubleTransition Property="GlowOpacity" Duration="0:0:0.35" />
+      </Transitions>
+    </Setter>
+  </Style>
+  <Style Selector="Window.animations-disabled controls|ScanPreviewRing.compatibility-ring">
+    <Setter Property="Transitions"><Transitions /></Setter>
+  </Style>
   <Style Selector="Border.scan-preview-ring:pointerover controls|ScanPreviewRing">
     <Setter Property="Width" Value="58" />
     <Setter Property="Height" Value="58" />
@@ -758,25 +1535,123 @@
   </Style>
 
   <Style Selector="Border.game-card">
-    <Setter Property="Background" Value="{StaticResource CardSurfaceBrush}" />
-    <Setter Property="BorderBrush" Value="#493F35" />
+    <Setter Property="Background" Value="{StaticResource GameCardGlassBrush}" />
+    <Setter Property="BorderBrush" Value="Transparent" />
     <Setter Property="BorderThickness" Value="1" />
     <Setter Property="CornerRadius" Value="15" />
     <Setter Property="Padding" Value="9" />
-    <Setter Property="BoxShadow" Value="0 5 18 0 #26000000" />
+    <Setter Property="BoxShadow" Value="0 0 0 0 #00000000" />
     <Setter Property="Transitions">
       <Transitions>
         <BrushTransition Property="Background" Duration="0:0:0.18" />
-        <BrushTransition Property="BorderBrush" Duration="0:0:0.18" />
         <DoubleTransition Property="Opacity" Duration="0:0:0.2" />
       </Transitions>
     </Setter>
   </Style>
 
   <Style Selector="Border.game-card:pointerover">
-    <Setter Property="Background" Value="#F022201D" />
-    <Setter Property="BorderBrush" Value="#F58B29" />
-    <Setter Property="BoxShadow" Value="0 0 18 2 #A0F26E16, 0 0 5 1 #A0FF9A3D" />
+    <Setter Property="Background" Value="#E82B211A" />
+  </Style>
+
+  <Style Selector="Border.game-card-neon-frame">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="{StaticResource GameCardNeonFrameBrush}" />
+    <Setter Property="BorderThickness" Value="1.5" />
+    <Setter Property="CornerRadius" Value="19" />
+    <Setter Property="BoxShadow" Value="0 0 5 0 #2A9A4A1A, 0 0 12 1 #184D290C, 0 3 10 0 #50000000" />
+    <Setter Property="Opacity" Value="0.64" />
+    <Setter Property="Transitions">
+      <Transitions>
+        <BrushTransition Property="BorderBrush" Duration="0:0:0.2" />
+        <BoxShadowsTransition Property="BoxShadow" Duration="0:0:0.25" />
+        <DoubleTransition Property="Opacity" Duration="0:0:0.2" />
+      </Transitions>
+    </Setter>
+  </Style>
+
+  <Style Selector="Border.game-card-inner-frame">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="{StaticResource GameCardInnerGlassBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="14" />
+    <Setter Property="BoxShadow" Value="0 0 5 0 #2C9B552A" />
+    <Setter Property="Transitions">
+      <Transitions>
+        <BrushTransition Property="BorderBrush" Duration="0:0:0.2" />
+        <BoxShadowsTransition Property="BoxShadow" Duration="0:0:0.25" />
+      </Transitions>
+    </Setter>
+  </Style>
+
+  <Style Selector="Border.game-card-top-reflection">
+    <Setter Property="Background" Value="{StaticResource GameCardTopReflectionBrush}" />
+    <Setter Property="CornerRadius" Value="1" />
+    <Setter Property="Opacity" Value="0.62" />
+    <Setter Property="Transitions">
+      <Transitions>
+        <DoubleTransition Property="Opacity" Duration="0:0:0.2" />
+      </Transitions>
+    </Setter>
+  </Style>
+
+  <Style Selector="Border.game-card-neon-highlight">
+    <Setter Property="Opacity" Value="0" />
+    <Setter Property="CornerRadius" Value="2" />
+    <Setter Property="Transitions">
+      <Transitions>
+        <DoubleTransition Property="Opacity" Duration="0:0:0.25" />
+      </Transitions>
+    </Setter>
+  </Style>
+
+  <Style Selector="Border.game-card-neon-highlight.top">
+    <Setter Property="Background" Value="{StaticResource GameCardTopNeonHighlightsBrush}" />
+  </Style>
+
+  <Style Selector="Border.game-card-neon-highlight.bottom">
+    <Setter Property="Background" Value="{StaticResource GameCardBottomNeonHighlightsBrush}" />
+  </Style>
+
+  <Style Selector="Border.game-card-neon-highlight.glow">
+    <Setter Property="Effect"><BlurEffect Radius="5" /></Setter>
+  </Style>
+
+  <Style Selector="Grid.game-card-frame-host:pointerover Border.game-card-neon-highlight">
+    <Setter Property="Opacity" Value="1" />
+  </Style>
+
+  <Style Selector="Grid.game-card-frame-host.focused Border.game-card-neon-highlight">
+    <Setter Property="Opacity" Value="0.85" />
+  </Style>
+
+  <Style Selector="Grid.game-card-frame-host:pointerover Border.game-card-neon-frame">
+    <Setter Property="BorderBrush" Value="{StaticResource GameCardHoverNeonFrameBrush}" />
+    <Setter Property="BoxShadow" Value="0 0 8 1 #FFFF7A1E, 0 0 16 2 #BFFF4B00, 0 0 28 4 #60FF4B00, 0 5 14 0 #70000000" />
+    <Setter Property="Opacity" Value="1" />
+  </Style>
+
+  <Style Selector="Grid.game-card-frame-host.focused Border.game-card-neon-frame">
+    <Setter Property="BorderBrush" Value="{StaticResource GameCardHoverNeonFrameBrush}" />
+    <Setter Property="BoxShadow" Value="0 0 10 1 #AFFF7418, 0 0 20 3 #70FF4B00, 0 4 12 0 #60000000" />
+    <Setter Property="Opacity" Value="1" />
+  </Style>
+
+  <Style Selector="Grid.game-card-frame-host:pointerover Border.game-card-inner-frame">
+    <Setter Property="BorderBrush" Value="{StaticResource GameCardHoverInnerGlassBrush}" />
+    <Setter Property="BoxShadow" Value="0 0 7 0 #68D76B20" />
+  </Style>
+
+  <Style Selector="Grid.game-card-frame-host.focused Border.game-card-inner-frame">
+    <Setter Property="BorderBrush" Value="{StaticResource GameCardHoverInnerGlassBrush}" />
+    <Setter Property="BoxShadow" Value="0 0 6 0 #52D76B20" />
+  </Style>
+
+  <Style Selector="Grid.game-card-frame-host:pointerover Border.game-card-top-reflection">
+    <Setter Property="Opacity" Value="1" />
+  </Style>
+
+  <Style Selector="Grid.game-card-frame-host.focused Border.game-card-top-reflection">
+    <Setter Property="Opacity" Value="0.9" />
   </Style>
 
   <Style Selector="Border.game-icon-glow">
@@ -810,9 +1685,36 @@
   </Style>
 
   <Style Selector="Border.game-card.focused">
-    <Setter Property="Background" Value="#F022201D" />
-    <Setter Property="BorderBrush" Value="#F58B29" />
-    <Setter Property="BoxShadow" Value="0 0 24 2 #604C2A12" />
+    <Setter Property="Background" Value="#E82B211A" />
+  </Style>
+
+  <Style Selector="Window.animations-disabled Border.game-card-neon-frame">
+    <Setter Property="Transitions"><Transitions /></Setter>
+  </Style>
+
+  <Style Selector="Window.animations-disabled Border.game-card-inner-frame">
+    <Setter Property="Transitions"><Transitions /></Setter>
+  </Style>
+
+  <Style Selector="Window.animations-disabled Border.game-card-neon-highlight">
+    <Setter Property="Transitions"><Transitions /></Setter>
+  </Style>
+
+  <Style Selector="Window.animations-disabled Border.game-card-top-reflection">
+    <Setter Property="Transitions"><Transitions /></Setter>
+  </Style>
+
+  <Style Selector="Window.soft-shadow-disabled Border.game-card-neon-frame">
+    <Setter Property="BoxShadow" Value="0 0 0 0 #00000000" />
+  </Style>
+
+  <Style Selector="Window.soft-shadow-disabled Border.game-card-inner-frame">
+    <Setter Property="BoxShadow" Value="0 0 0 0 #00000000" />
+  </Style>
+
+  <Style Selector="Window.soft-shadow-disabled Border.game-card-neon-highlight.glow">
+    <Setter Property="Effect" Value="{x:Null}" />
+    <Setter Property="Opacity" Value="0" />
   </Style>
 
   <Style Selector="Window.soft-shadow-disabled Border.game-card:pointerover">
@@ -853,6 +1755,32 @@
     <Setter Property="BorderBrush" Value="#7E4143" />
   </Style>
 
+  <Style Selector="Button.game-card-option-item">
+    <Setter Property="Background" Value="{StaticResource GameCardMenuButtonBrush}" />
+    <Setter Property="BorderBrush" Value="#817A73" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="13" />
+    <Setter Property="Padding" Value="9,5" />
+    <Setter Property="Margin" Value="0,0,0,6" />
+    <Setter Property="MinHeight" Value="32" />
+    <Setter Property="HorizontalContentAlignment" Value="Left" />
+  </Style>
+
+  <Style Selector="Button.game-card-option-item:pointerover">
+    <Setter Property="Background" Value="{StaticResource GameCardMenuButtonHoverBrush}" />
+    <Setter Property="BorderBrush" Value="#B2AAA2" />
+  </Style>
+
+  <Style Selector="Button.game-card-option-item:pressed">
+    <Setter Property="Background" Value="#201E1D" />
+    <Setter Property="BorderBrush" Value="#A69A8E" />
+  </Style>
+
+  <Style Selector="Button.game-card-option-item.destructive-option:pointerover">
+    <Setter Property="Background" Value="#422526" />
+    <Setter Property="BorderBrush" Value="#A45E5F" />
+  </Style>
+
   <Style Selector="TextBlock.engine-caption">
     <Setter Property="FontSize" Value="9" />
     <Setter Property="FontWeight" Value="SemiBold" />
@@ -891,22 +1819,64 @@
     <Setter Property="OffContent" Value="" />
   </Style>
 
-  <Style Selector="Border.modal-surface">
-    <Setter Property="Background" Value="#FA242321" />
-    <Setter Property="BorderBrush" Value="#B56B38" />
-    <Setter Property="BorderThickness" Value="1" />
+  <Style Selector="ContentControl.modal-surface">
+    <Setter Property="BorderBrush" Value="#FFFF8A2A" />
+    <Setter Property="BorderThickness" Value="1.5" />
     <Setter Property="CornerRadius" Value="21" />
     <Setter Property="Padding" Value="28" />
-    <Setter Property="BoxShadow" Value="0 18 42 3 #70000000, 0 0 22 3 #C0F26E16, 0 0 7 1 #E0FF9A3D" />
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Grid>
+          <controls:AnimatedGridBackground CornerRadius="{TemplateBinding CornerRadius}"
+                                           IsHitTestVisible="False" />
+          <Border Name="DialogFrame" CornerRadius="{TemplateBinding CornerRadius}"
+                  Background="Transparent" BorderBrush="{TemplateBinding BorderBrush}"
+                  BorderThickness="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}">
+            <ContentPresenter Name="PART_ContentPresenter" Content="{TemplateBinding Content}"
+                              ContentTemplate="{TemplateBinding ContentTemplate}" />
+          </Border>
+        </Grid>
+      </ControlTemplate>
+    </Setter>
   </Style>
 
-  <Style Selector="Border.modal-surface.drop-active">
+  <Style Selector="ContentControl.modal-surface.notifications-popup">
+    <Setter Property="CornerRadius" Value="15" />
+    <Setter Property="Padding" Value="0" />
+  </Style>
+
+  <Style Selector="ContentControl.modal-surface /template/ Border#DialogFrame">
+    <Setter Property="BoxShadow" Value="0 0 6 1 #E0FF9A3D, 0 0 18 3 #C8F26E16, 0 0 32 4 #55FF5A00, 0 8 24 1 #60000000" />
+  </Style>
+
+  <Style Selector="ContentControl.modal-surface.notifications-popup /template/ Border#DialogFrame">
+    <Setter Property="BoxShadow" Value="0 8 24 1 #60000000, 0 0 18 2 #A0F26E16, 0 0 5 1 #A0FF9A3D" />
+  </Style>
+
+  <Style Selector="ContentControl.load-order-modal">
+    <Setter Property="Transitions">
+      <Transitions>
+        <DoubleTransition Property="Opacity" Duration="0:0:0.22" />
+      </Transitions>
+    </Setter>
+  </Style>
+
+  <Style Selector="Window.animations-disabled ContentControl.load-order-modal">
+    <Setter Property="Transitions">
+      <Transitions />
+    </Setter>
+  </Style>
+
+  <Style Selector="ContentControl.modal-surface.drop-active">
     <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
-    <Setter Property="BoxShadow" Value="0 0 28 4 #805C3515" />
   </Style>
 
-  <Style Selector="Window.soft-shadow-disabled Border.modal-surface">
+  <Style Selector="Window.soft-shadow-disabled ContentControl.modal-surface /template/ Border#DialogFrame">
     <Setter Property="BoxShadow" Value="0 0 0 0 #00000000" />
+  </Style>
+
+  <Style Selector="Window.animations-disabled controls|AnimatedGridBackground">
+    <Setter Property="AnimationsEnabled" Value="False" />
   </Style>
 
   <Style Selector="TextBox">
@@ -985,7 +1955,6 @@
   </Style>
 
   <Style Selector="Button.catalog-suggestion-row:pressed">
-    <Setter Property="Margin" Value="0,3,0,0" />
     <Setter Property="Background" Value="#342A211A" />
   </Style>
 

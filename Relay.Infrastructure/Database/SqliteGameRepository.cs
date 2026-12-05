@@ -140,6 +140,18 @@ public sealed class SqliteGameRepository(AppDataPaths paths) : IGameRepository
             await command.ExecuteNonQueryAsync(cancellationToken);
         }
 
+        await using (var invalidate = connection.CreateCommand())
+        {
+            invalidate.Transaction = (SqliteTransaction)transaction;
+            invalidate.CommandText = """
+                DELETE FROM ModDependencyCheckResults WHERE GameId = $gameId;
+                DELETE FROM ModLoadOrderResults WHERE GameId = $gameId;
+                DELETE FROM ModCompatibilityResults WHERE GameId = $gameId;
+                """;
+            invalidate.Parameters.AddWithValue("$gameId", game.Id.ToString("D"));
+            await invalidate.ExecuteNonQueryAsync(cancellationToken);
+        }
+
         await transaction.CommitAsync(cancellationToken);
     }
 

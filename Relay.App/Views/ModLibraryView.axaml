@@ -36,38 +36,36 @@
     </Grid>
 
     <Grid x:Name="ModToolbarRow" Grid.Row="1">
-    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10" Margin="0,35,0,12"
+    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10" Margin="0,35,0,12"
           ClipToBounds="False"
           Opacity="{Binding LibraryMenuOpacity}">
       <Grid.Effect>
         <BlurEffect Radius="{Binding LibraryMenuBlurRadius}" />
       </Grid.Effect>
       <TextBox Grid.Column="1" Text="{Binding ModSearchText, Mode=TwoWay}"
-               Watermark="Szukaj modów..." Classes="glass-search" Height="38"
-               Margin="0,0,54,0" />
-      <Border Grid.Column="2" Classes="filter-badge" Height="38" Width="38">
-        <TextBlock Text="≡" FontSize="18" HorizontalAlignment="Center" VerticalAlignment="Center" />
-      </Border>
+               Watermark="Szukaj modów..." Classes="glass-search" Height="38" />
       <StackPanel Orientation="Horizontal" Spacing="8" ClipToBounds="False">
         <Button Classes="game-add-button dynamic-push" Width="150" Height="38"
                 Command="{Binding OpenAddModModalCommand}"
                 CommandParameter="{Binding SelectedGame}">
-          <TextBlock Text="+ DODAJ" FontSize="13" FontWeight="Bold"
-                     Foreground="#17120F" HorizontalAlignment="Center" />
+          <TextBlock Text="DODAJ" FontSize="13" FontWeight="Bold"
+                     Foreground="#FFF8F2" HorizontalAlignment="Center" />
         </Button>
         <Grid x:Name="ModReverifyHost" Classes="mod-reverify-host" Width="46" Height="38"
-              ClipToBounds="False" ZIndex="1">
-          <Border x:Name="ModReverifyLabel" Classes="mod-reverify-label" IsHitTestVisible="False"
-                  HorizontalAlignment="Left">
+              ClipToBounds="False">
+          <Border x:Name="ModReverifyLabel" Classes="mod-reverify-label"
+                  HorizontalAlignment="Left" IsHitTestVisible="False">
             <Grid ClipToBounds="True">
               <TextBlock Text="CHECK" Foreground="#FFFFFF" FontSize="10"
                          FontWeight="Bold" TextAlignment="Center" VerticalAlignment="Center"
                          TextTrimming="CharacterEllipsis" MaxLines="1" Margin="12,0,0,0" />
             </Grid>
           </Border>
-          <Button x:Name="ModReverifyButton" Classes="mod-reverify-button dynamic-push" Width="46" Height="32"
+          <Button x:Name="ModReverifyButton" Classes="card-icon-button mod-reverify-button dynamic-push" Width="46" Height="32"
                   VerticalAlignment="Center" ClipToBounds="False"
                   Command="{Binding ReverifyActiveModsCommand}"
+                  PointerEntered="OnModReverifyPointerEntered"
+                  PointerExited="OnModReverifyPointerExited"
                   AutomationProperties.Name="Ponownie wdrażanie aktywnych modów">
             <Viewbox Width="16" Height="16" HorizontalAlignment="Center" VerticalAlignment="Center">
               <Canvas Width="18" Height="18">
@@ -83,18 +81,20 @@
         </Grid>
         <Grid x:Name="ModScanHost" Classes="mod-reverify-host" Width="46" Height="38"
               ClipToBounds="False">
-          <Border x:Name="ModScanLabel" Classes="mod-reverify-label" IsHitTestVisible="False"
-                  HorizontalAlignment="Left">
+          <Border x:Name="ModScanLabel" Classes="mod-reverify-label"
+                  HorizontalAlignment="Left" IsHitTestVisible="False">
             <Grid ClipToBounds="True">
               <TextBlock Text="SCAN" Foreground="#FFFFFF" FontSize="10"
                          FontWeight="Bold" TextAlignment="Center" VerticalAlignment="Center"
                          TextTrimming="CharacterEllipsis" MaxLines="1" Margin="12,0,0,0" />
             </Grid>
           </Border>
-          <Button x:Name="ModScanButton" Classes="mod-reverify-button dynamic-push" Width="46" Height="32"
+          <Button x:Name="ModScanButton" Classes="card-icon-button mod-reverify-button dynamic-push" Width="46" Height="32"
                   VerticalAlignment="Center" ClipToBounds="False"
                   Command="{Binding SafeScanCommand}"
                   IsEnabled="{Binding !IsSafeScanRunning}"
+                  PointerEntered="OnModScanPointerEntered"
+                  PointerExited="OnModScanPointerExited"
                   AutomationProperties.Name="Skanuj moda">
             <Viewbox Width="16" Height="16" HorizontalAlignment="Center" VerticalAlignment="Center">
               <Canvas Width="18" Height="18">
@@ -104,6 +104,38 @@
                 <Path Data="M6,9 L8,11 L12.5,6.5"
                       Fill="Transparent" Stroke="#FFFFFF" StrokeThickness="1.35"
                       StrokeLineCap="Round" StrokeJoin="Round" />
+              </Canvas>
+            </Viewbox>
+          </Button>
+        </Grid>
+        <Grid x:Name="ModSortHost" Classes="mod-reverify-host" Width="46" Height="38"
+              ClipToBounds="False">
+          <Border x:Name="ModSortLabel" Classes="mod-reverify-label"
+                  HorizontalAlignment="Left" IsHitTestVisible="False">
+            <Grid ClipToBounds="True">
+              <TextBlock Text="SORT" Foreground="#FFFFFF" FontSize="10"
+                         FontWeight="Bold" TextAlignment="Center" VerticalAlignment="Center"
+                         TextTrimming="CharacterEllipsis" MaxLines="1" Margin="12,0,0,0" />
+            </Grid>
+          </Border>
+          <Button x:Name="ModSortButton" Classes="card-icon-button mod-reverify-button dynamic-push"
+                  Width="46" Height="32" VerticalAlignment="Center" ClipToBounds="False"
+                  Command="{Binding CheckActiveLoadOrderCommand}"
+                  IsEnabled="{Binding CanCheckLoadOrder}"
+                  PointerEntered="OnModSortPointerEntered"
+                  PointerExited="OnModSortPointerExited"
+                  AutomationProperties.Name="Sprawdź przewidywaną kolejność ładowania">
+            <Viewbox Width="17" Height="17" HorizontalAlignment="Center" VerticalAlignment="Center">
+              <Canvas Width="18" Height="18">
+                <Path Data="M2,4.5 L9,1 L16,4.5 L9,8 Z"
+                      Fill="#BFC2C4" Stroke="#FFFFFF" StrokeThickness="0.8"
+                      StrokeJoin="Round" />
+                <Path Data="M2,7.5 L9,11 L16,7.5 L16,9 L9,12.5 L2,9 Z"
+                      Fill="#F58B29" Stroke="#FFB660" StrokeThickness="0.7"
+                      StrokeJoin="Round" />
+                <Path Data="M2,10.5 L9,14 L16,10.5 L16,12 L9,15.5 L2,12 Z"
+                      Fill="#C95D12" Stroke="#F58B29" StrokeThickness="0.7"
+                      StrokeJoin="Round" />
               </Canvas>
             </Viewbox>
           </Button>
@@ -126,17 +158,18 @@
           <Border Height="{Binding #ModHeaderRow.Bounds.Height}" />
           <Border Height="{Binding #ModToolbarRow.Bounds.Height}" />
           <Border Height="{Binding #ModTitleRow.Bounds.Height}" />
-        <ItemsControl ItemsSource="{Binding ModLibraryItems}" Margin="20,20,20,150">
+        <ItemsControl ItemsSource="{Binding ModLibraryItems}" Margin="20,20,20,150" ClipToBounds="False">
           <ItemsControl.ItemTemplate>
             <DataTemplate x:DataType="vm:ModCardViewModel">
               <Grid Height="76" Margin="0,0,0,20" ClipToBounds="False"
-                    Panel.ZIndex="{Binding OptionsZIndex}">
+                    Panel.ZIndex="{Binding OptionsZIndex}"
+                    Classes="game-card-frame-host" Classes.focused="{Binding IsFocused}"
+                    Opacity="{Binding FocusOpacity}">
+              <Grid.Effect>
+                <BlurEffect Radius="{Binding FocusBlurRadius}" />
+              </Grid.Effect>
               <Border Classes="game-card mod-card"
-                      Classes.focused="{Binding IsFocused}"
-                      Opacity="{Binding FocusOpacity}">
-                <Border.Effect>
-                  <BlurEffect Radius="{Binding FocusBlurRadius}" />
-                </Border.Effect>
+                      Classes.focused="{Binding IsFocused}">
                 <Grid ColumnDefinitions="52,*,Auto,Auto" ColumnSpacing="12" Margin="10,8">
                   <Border Classes="game-icon-glow" Width="52" Height="52" CornerRadius="9"
                           Background="#211B16" ClipToBounds="False">
@@ -227,6 +260,9 @@
                       <TextBlock Text="·" Classes="muted" FontSize="10" />
                       <TextBlock Text="{Binding ModType}" Classes="muted" FontSize="10" />
                     </StackPanel>
+                    <TextBlock Text="{Binding ErrorMessage}" Classes="muted" FontSize="9"
+                               IsVisible="{Binding HasCompatibilityMessage}"
+                               TextTrimming="CharacterEllipsis" MaxLines="1" />
                   </StackPanel>
                   <Grid Grid.Column="2" Classes="mod-state-host" Width="46" Height="36"
                         VerticalAlignment="Center" ClipToBounds="False">
@@ -294,6 +330,7 @@
                   </Grid>
                   <Grid Grid.Column="3">
                     <Button x:Name="ModOptionsButton" Classes="card-icon-button dynamic-push"
+                            Classes.active="{Binding IsOptionsOpen}"
                             Command="{Binding $parent[UserControl].DataContext.ToggleModOptionsCommand}"
                             CommandParameter="{Binding}"
                             VerticalAlignment="Center">
@@ -311,6 +348,18 @@
                   </Grid>
                 </Grid>
               </Border>
+              <Border Classes="game-card-neon-frame" IsHitTestVisible="False" />
+              <Border Classes="game-card-inner-frame" Margin="5" IsHitTestVisible="False" />
+              <Border Classes="game-card-top-reflection" Height="1" Margin="14,6,14,0"
+                      VerticalAlignment="Top" IsHitTestVisible="False" />
+              <Border Classes="game-card-neon-highlight top glow" Height="5" Margin="12,-2,12,0"
+                      VerticalAlignment="Top" IsHitTestVisible="False" />
+              <Border Classes="game-card-neon-highlight bottom glow" Height="5" Margin="12,0,12,-2"
+                      VerticalAlignment="Bottom" IsHitTestVisible="False" />
+              <Border Classes="game-card-neon-highlight top" Height="1.5" Margin="14,0,14,0"
+                      VerticalAlignment="Top" IsHitTestVisible="False" />
+              <Border Classes="game-card-neon-highlight bottom" Height="1.5" Margin="14,0,14,0"
+                      VerticalAlignment="Bottom" IsHitTestVisible="False" />
                     <Popup IsOpen="{Binding IsOptionsOpen, Mode=OneWay}"
                            PlacementTarget="{Binding #ModOptionsButton}"
                            Placement="BottomEdgeAlignedRight"
@@ -319,7 +368,7 @@
                            Closed="OnModOptionsClosed">
                       <Border Classes="game-options-menu glass-surface" Margin="8">
                         <StackPanel Spacing="2">
-                          <Button Classes="game-option-item dynamic-push"
+                          <Button Classes="game-option-item game-card-option-item"
                                   Command="{Binding $parent[UserControl].DataContext.DisableModCommand}"
                                   CommandParameter="{Binding}"
                                   IsVisible="{Binding IsStatusActive}">
@@ -333,7 +382,7 @@
                               <TextBlock Text="Wyłącz" Foreground="{StaticResource BlueBrush}" VerticalAlignment="Center" />
                             </StackPanel>
                           </Button>
-                          <Button Classes="game-option-item dynamic-push"
+                          <Button Classes="game-option-item game-card-option-item"
                                   Command="{Binding $parent[UserControl].DataContext.DisableModCommand}"
                                   CommandParameter="{Binding}"
                                   IsVisible="{Binding IsStatusRunning}">
@@ -347,7 +396,7 @@
                               <TextBlock Text="Wyłącz" Foreground="{StaticResource BlueBrush}" VerticalAlignment="Center" />
                             </StackPanel>
                           </Button>
-                          <Button Classes="game-option-item dynamic-push"
+                          <Button Classes="game-option-item game-card-option-item"
                                   Command="{Binding $parent[UserControl].DataContext.InstallModCommand}"
                                   CommandParameter="{Binding}"
                                   IsVisible="{Binding IsStatusInactive}">
@@ -361,7 +410,7 @@
                               <TextBlock Text="Włącz" Foreground="{StaticResource GreenBrush}" VerticalAlignment="Center" />
                             </StackPanel>
                           </Button>
-                          <Button Classes="game-option-item dynamic-push"
+                          <Button Classes="game-option-item game-card-option-item"
                                   Command="{Binding $parent[UserControl].DataContext.InstallModCommand}"
                                   CommandParameter="{Binding}"
                                   IsVisible="{Binding IsStatusDisabled}">
@@ -375,7 +424,7 @@
                               <TextBlock Text="Włącz" Foreground="{StaticResource GreenBrush}" VerticalAlignment="Center" />
                             </StackPanel>
                           </Button>
-                          <Button Classes="game-option-item dynamic-push"
+                          <Button Classes="game-option-item game-card-option-item"
                                   Command="{Binding $parent[UserControl].DataContext.OpenRestartModConfirmationCommand}"
                                   CommandParameter="{Binding}">
                             <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
@@ -389,7 +438,7 @@
                               <TextBlock Text="Zrestartuj moda" Foreground="{StaticResource BlueBrush}" VerticalAlignment="Center" />
                             </StackPanel>
                           </Button>
-                          <Button Classes="game-option-item destructive-option dynamic-push"
+                          <Button Classes="game-option-item game-card-option-item destructive-option"
                                   Command="{Binding $parent[UserControl].DataContext.OpenDeleteModConfirmationCommand}"
                                   CommandParameter="{Binding}">
                             <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">

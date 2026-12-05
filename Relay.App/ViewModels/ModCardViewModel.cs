@@ -15,6 +15,7 @@ public sealed partial class ModCardViewModel(Mod mod) : ObservableObject
     [ObservableProperty]
     private string _format = mod.Format;
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasCompatibilityMessage))]
     private string _modType = mod.ModType;
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsActiveAndRunning))]
@@ -25,6 +26,7 @@ public sealed partial class ModCardViewModel(Mod mod) : ObservableObject
     [NotifyPropertyChangedFor(nameof(IsStatusDisabled))]
     [NotifyPropertyChangedFor(nameof(IsStatusError))]
     [NotifyPropertyChangedFor(nameof(StatusLabel))]
+    [NotifyPropertyChangedFor(nameof(HasCompatibilityMessage))]
     [NotifyPropertyChangedFor(nameof(HasReadyIcon))]
     [NotifyPropertyChangedFor(nameof(HasDownloadIcon))]
     [NotifyPropertyChangedFor(nameof(HasRepairIcon))]
@@ -35,6 +37,7 @@ public sealed partial class ModCardViewModel(Mod mod) : ObservableObject
         : $"{Math.Max(1, mod.ArchiveSize / 1024d):0} KB";
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(StatusLabel))]
+    [NotifyPropertyChangedFor(nameof(HasCompatibilityMessage))]
     private string? _errorMessage = mod.ErrorMessage;
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(OptionsZIndex))]
@@ -90,6 +93,9 @@ public sealed partial class ModCardViewModel(Mod mod) : ObservableObject
         "working" => "INSTALOWANIE",
         _ => Status
     };
+    public bool HasCompatibilityMessage =>
+        ModType.StartsWith("BepInEx", StringComparison.OrdinalIgnoreCase)
+        && !string.IsNullOrWhiteSpace(ErrorMessage);
 
     public string ModelStatus
     {

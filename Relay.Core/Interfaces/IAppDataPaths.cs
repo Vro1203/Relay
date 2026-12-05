@@ -8,5 +8,8 @@ public interface IAppDataPaths
     string ShieldDatabasePath { get; }
     string GameIconsDirectory { get; }
     string ModsDirectory { get; }
+    string LoadersDirectory { get; }
+    string BackupsDirectory { get; }
+    string RestoreDirectory { get; }
     void EnsureDirectories();
 }

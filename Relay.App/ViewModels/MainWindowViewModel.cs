@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Text.Json;
@@ -28,7 +29,9 @@ public enum RelayModal
     AddMod,
     EditGame,
     ConfirmDelete,
-    ConfirmDeleteMod
+    ConfirmDeleteMod,
+    ConfirmDependentModOperation,
+    LoadOrderResult
 }
 
 public enum RelayEngineState
@@ -37,6 +40,11 @@ public enum RelayEngineState
     Working,
     Completed,
     Error
+}
+
+public sealed record LoadOrderDisplayMod(int Number, string Name)
+{
+    public string NumberLabel => Number.ToString("D2", CultureInfo.InvariantCulture);
 }
 
 public sealed record RelayNotification(
@@ -51,10 +59,255 @@ public sealed record RelayNotification(
     string FileName = "",
     string Sha256 = "",
     int ThreatCount = 0,
-    bool CanRestore = false);
+    bool CanRestore = false,
+    bool IsVirusNotification = false)
+{
+    public bool IsRead { get; init; }
+    public DependencyNotification? Dependency { get; init; }
+    public bool IsDependencyNotification => Dependency is not null;
+    public string ContextSummary => Dependency is { } dependency
+        ? $"{dependency.GameName} · {dependency.ModName}"
+        : string.IsNullOrWhiteSpace(ModName) ? CreatedAt.ToString("g") : ModName;
+    public string WhatHappened => (Dependency is { IsActive: false } ? "Wcześniejsze zgłoszenie: " : string.Empty)
+        + (Dependency?.LoadOrderIssue is { } issue
+        ? DescribeLoadOrderIssue(issue.Kind)
+        : Dependency?.Result is { } result
+            ? result.Kind == ModDependencyKind.Analysis
+                ? $"Analiza zależności: {DescribeAnalysisStatus(result.AnalysisStatus).ToLowerInvariant()}."
+                : result.Status switch
+                {
+                    ModDependencyCheckStatus.Missing => $"Brakuje wymaganej zależności: {result.TargetIdentifier ?? DescribeDependencyTarget(result.TargetKind)}.",
+                    ModDependencyCheckStatus.Disabled => $"Wymagana zależność jest wyłączona: {result.TargetIdentifier ?? DescribeDependencyTarget(result.TargetKind)}.",
+                    ModDependencyCheckStatus.VersionMismatch => $"Wersja zależności nie spełnia zadeklarowanego wymagania: {result.TargetIdentifier ?? DescribeDependencyTarget(result.TargetKind)}.",
+                    ModDependencyCheckStatus.OptionalMissing => $"Opcjonalna zależność jest niedostępna: {result.TargetIdentifier ?? DescribeDependencyTarget(result.TargetKind)}.",
+                    ModDependencyCheckStatus.Conflict => $"Deklaracje wskazują konflikt: {result.TargetIdentifier ?? DescribeDependencyTarget(result.TargetKind)}.",
+                    ModDependencyCheckStatus.Ambiguous => "Nie udało się jednoznacznie ustalić wymaganej zależności.",
+                    ModDependencyCheckStatus.Satisfied => "Sprawdzone wymaganie jest spełnione.",
+                    _ => "Dostępne informacje nie pozwalają potwierdzić zależności."
+                }
+            : Message);
+    public string RecommendedAction
+    {
+        get
+        {
+            if (Dependency is { IsActive: false })
+                return "Ten zapis powiadomienia jest nieaktywny. Uruchom CHECK, aby sprawdzić aktualny stan modów.";
+            if (Dependency?.LoadOrderIssue is { } issue)
+                return issue.Action;
+            if (Dependency?.Result is { } result)
+            {
+                return result.Status switch
+                {
+                    ModDependencyCheckStatus.Missing =>
+                        "Sprawdź wymagania moda i dostępność wskazanej zależności. Dodawaj pliki tylko z zaufanego źródła i po kontroli SHIELD, a następnie uruchom CHECK.",
+                    ModDependencyCheckStatus.Disabled =>
+                        "Sprawdź wskazaną zależność i rozważ jej włączenie przez Relay. Następnie uruchom CHECK; nie omijaj kontroli SHIELD ani zabezpieczeń aktywacji.",
+                    ModDependencyCheckStatus.VersionMismatch =>
+                        "Porównaj wymaganą i wykrytą wersję. Sprawdź dokumentację moda, wybierz zgodną wersję i ponownie uruchom CHECK.",
+                    ModDependencyCheckStatus.OptionalMissing =>
+                        "Opcjonalny element nie jest wymagany do spełnienia zależności. Sprawdź dokumentację, jeśli potrzebujesz jego dodatkowych funkcji.",
+                    ModDependencyCheckStatus.Conflict =>
+                        "Sprawdź deklarowane niezgodności i rozważ wyłączenie jednego z kolidujących modów. Potwierdź nowy stan przez CHECK.",
+                    _ => "Uruchom CHECK i sprawdź metadane oraz dokumentację moda. Brak potwierdzenia nie oznacza zgodności ani niezgodności."
+                };
+            }
+            if (IsVirusNotification)
+                return "Nie uruchamiaj ani nie przywracaj podejrzanych plików. Sprawdź historię ochrony Windows i źródło moda. Jeśli przywracanie jest dostępne, PRZYWRÓĆ prowadzi do ręcznej decyzji w Windows, nie do automatycznej instalacji.";
+            if (CanRecoverDeployment)
+                return "Zamknij grę i użyj NAPRAW. Relay sprawdzi rejestr i kopię oryginału; nie nadpisze nieznanej lub zmodyfikowanej zawartości.";
+            if (VerificationCode == "SafeScanRecovery")
+                return "Sprawdź stan odzyskiwania Safe Scan. Nie rozpoczynaj kolejnego SCAN lub CHECK i nie zmieniaj plików gry, dopóki przyczyna przerwania nie zostanie wyjaśniona.";
+            if (Title == "BŁĄD INSTALACJI")
+                return ThreatNames;
+            return "Sprawdź poniższe informacje i szczegóły źródłowe. Przy błędzie operacji sprawdź dostęp do plików, wolne miejsce i dziennik Relay; nie nadpisuj plików ręcznie.";
+        }
+    }
+    public string UsefulInformation => string.Join(Environment.NewLine, new[]
+    {
+        $"Zarejestrowano: {CreatedAt:g}",
+        Dependency is { } dependency
+            ? $"Gra: {dependency.GameName}\nMod: {dependency.ModName}\nStan powiadomienia: {(dependency.IsActive ? "aktywne" : "nieaktywne")}"
+            : string.IsNullOrWhiteSpace(ModName) ? null : $"Mod: {ModName}",
+        Dependency is { } severity ? $"Ważność: {severity.Severity switch
+        {
+            DependencyNotificationSeverity.High => "wysoka",
+            DependencyNotificationSeverity.Medium => "średnia",
+            DependencyNotificationSeverity.Low => "niska",
+            _ => "nieustalona"
+        }}" : null,
+        Dependency?.Result?.RequiredVersion is { Length: > 0 } required ? $"Wymagana wersja: {required}" : null,
+        Dependency?.Result?.ActualVersion is { Length: > 0 } actual ? $"Wykryta wersja: {actual}" : null,
+        Dependency?.LoadOrderIssue is { } order && order.ModNames.Count > 0
+            ? $"Powiązane mody: {string.Join(", ", order.ModNames)}" : null,
+        IsVirusNotification ? $"Poziom zagrożenia podany przez Defendera: {Severity}" : null,
+        IsVirusNotification ? $"Rozpoznane zagrożenia: {ThreatNames}" : null,
+        IsVirusNotification ? $"Działanie Defendera: {DefenderAction}" : null,
+        IsVirusNotification ? $"Powód podany przez Defendera: {Reason}" : null,
+        IsVirusNotification && CanRestore ? "Defender zgłosił przeniesienie do kwarantanny. Przywracanie jest ryzykowne." : null,
+        IsVirusNotification && !string.IsNullOrWhiteSpace(FileName) ? $"Plik: {FileName}" : null,
+        Title == "BŁĄD INSTALACJI" ? $"Stan przywracania plików: {DefenderAction}" : null,
+        "Przeczytanie lub zignorowanie powiadomienia nie naprawia problemu i nie zmienia plików."
+    }.OfType<string>());
+    public string DiagnosticDetails => Dependency is not null
+        ? DependencyDetails
+        : string.Join(Environment.NewLine, new[]
+        {
+            IsVirusNotification ? "Źródło: zgłoszenie SHIELD / Microsoft Defender."
+                : VerificationCode == "SafeScanRecovery" ? "Źródło: odzyskiwanie Safe Scan."
+                : VerificationCode is not null ? "Źródło: weryfikacja Relay."
+                : "Źródło: zgłoszenie aplikacji Relay.",
+            string.IsNullOrWhiteSpace(VerificationCode) ? null : $"Kod weryfikacji: {VerificationCode}",
+            VerificationGameId is null ? null : $"Identyfikator Relay gry: {VerificationGameId:D}",
+            VerificationModId is null ? null : $"Identyfikator Relay moda: {VerificationModId:D}",
+            string.IsNullOrWhiteSpace(VerificationPath) ? null : $"Ścieżka weryfikacji: {VerificationPath}",
+            IsVirusNotification ? $"Treść zgłoszenia: {Message}" : null,
+            IsVirusNotification ? $"Uzasadnienie z raportu: {Reason}" : null,
+            IsVirusNotification ? $"Liczba zagrożeń z raportu: {ThreatCount}" : null,
+            string.IsNullOrWhiteSpace(Sha256) ? null : $"SHA-256: {Sha256}",
+            !IsVirusNotification && !string.IsNullOrWhiteSpace(Reason)
+                && Reason != "Nie podano w komunikacie Defendera" ? $"Diagnostyka: {Reason}" : null
+        }.OfType<string>());
+    public string DependencyDetails
+    {
+        get
+        {
+            if (Dependency?.LoadOrderIssue is { } issue)
+            {
+                return string.Join(Environment.NewLine, new[]
+                {
+                    "Źródło: przewidywana kolejność Relay i graf deklaracji; nie jest to odczyt rzeczywistej kolejności loadera.",
+                    $"Rodzaj problemu: {DescribeLoadOrderIssue(issue.Kind)}",
+                    issue.ModNames.Count == 0 ? null : $"Powiązane mody: {string.Join(", ", issue.ModNames)}",
+                    string.IsNullOrWhiteSpace(issue.Reason) ? null : $"Przyczyna: {issue.Reason}",
+                    string.IsNullOrWhiteSpace(issue.Action) ? null : $"Co zrobić: {issue.Action}"
+                }.OfType<string>());
+            }
+
+            if (Dependency?.Result is not { } result)
+                return string.Empty;
+            return string.Join(Environment.NewLine, new[]
+            {
+                "Źródło oceny: DEPENDENCY CHECK i graf deklaracji.",
+                $"Rodzaj: {DescribeDependencyKind(result.Kind)}",
+                $"Typ celu: {DescribeDependencyTarget(result.TargetKind)}",
+                string.IsNullOrWhiteSpace(result.TargetIdentifier) ? null : $"Identyfikator: {result.TargetIdentifier}",
+                result.TargetModId is null ? null : $"Identyfikator Relay celu: {result.TargetModId:D}",
+                $"Mod deklarujący Relay: {result.DeclaringModId:D}",
+                result.RequiredVersion is null ? null : $"Wymagana wersja: {result.RequiredVersion}",
+                result.VersionConstraintKind == ModDependencyVersionConstraintKind.Unknown
+                    ? null : $"Rodzaj ograniczenia: {DescribeVersionConstraint(result.VersionConstraintKind)}",
+                result.ActualVersion is null ? null : $"Wykryta wersja: {result.ActualVersion}",
+                $"Status: {DescribeDependencyStatus(result.Status)}",
+                string.IsNullOrWhiteSpace(result.Reason) ? null : $"Uzasadnienie CHECK: {result.Reason}",
+                string.IsNullOrWhiteSpace(result.Source) ? null : $"Źródło: {result.Source}",
+                string.IsNullOrWhiteSpace(result.RawDeclaration) ? null : $"Deklaracja: {result.RawDeclaration}",
+                $"Wiarygodność: {DescribeConfidence(result.Confidence)}",
+                $"Analiza: {DescribeAnalysisStatus(result.AnalysisStatus)}",
+                result.Depth == 0 ? null : $"Głębokość: {result.Depth}",
+                string.IsNullOrWhiteSpace(result.SourceContentSha256) ? null : $"SHA-256 źródła: {result.SourceContentSha256}",
+                result.AnalyzedAt is null ? null : $"Data analizy: {result.AnalyzedAt.Value.ToString("g")}"
+            }.OfType<string>());
+        }
+    }
+
+    private static string DescribeDependencyKind(ModDependencyKind kind) => kind switch
+    {
+        ModDependencyKind.Required => "Wymagana zależność",
+        ModDependencyKind.Optional => "Opcjonalna zależność",
+        ModDependencyKind.LoadBefore => "Załaduj przed",
+        ModDependencyKind.LoadAfter => "Załaduj po",
+        ModDependencyKind.Incompatible => "Niezgodność",
+        ModDependencyKind.GameVersion => "Wymagana wersja gry",
+        ModDependencyKind.LoaderVersion => "Wymagana wersja loadera",
+        ModDependencyKind.Analysis => "Analiza zależności",
+        ModDependencyKind.GameProcess => "Wymagany proces gry",
+        ModDependencyKind.LoaderBuild => "Wymagana kompilacja loadera",
+        ModDependencyKind.LoadPriority => "Priorytet ładowania",
+        _ => "Wymaganie środowiska"
+    };
+
+    private static string DescribeDependencyTarget(ModDependencyTargetKind kind) => kind switch
+    {
+        ModDependencyTargetKind.Mod => "mod",
+        ModDependencyTargetKind.Package => "pakiet",
+        ModDependencyTargetKind.Assembly => "biblioteka DLL",
+        ModDependencyTargetKind.Library => "biblioteka",
+        ModDependencyTargetKind.Loader => "loader",
+        ModDependencyTargetKind.Game => "gra",
+        ModDependencyTargetKind.Process => "proces gry",
+        ModDependencyTargetKind.Runtime => "środowisko uruchomieniowe",
+        _ => "platforma"
+    };
+
+    internal static string DescribeDependencyStatus(ModDependencyCheckStatus status) => status switch
+    {
+        ModDependencyCheckStatus.Satisfied => "Spełniona",
+        ModDependencyCheckStatus.Missing => "Brak",
+        ModDependencyCheckStatus.Disabled => "Wyłączona",
+        ModDependencyCheckStatus.VersionMismatch => "Niezgodna wersja",
+        ModDependencyCheckStatus.OptionalMissing => "Opcjonalna — niedostępna",
+        ModDependencyCheckStatus.Ambiguous => "Niejednoznaczna",
+        ModDependencyCheckStatus.Conflict => "Konflikt",
+        _ => "Nie można potwierdzić"
+    };
+
+    internal static string DescribeAnalysisStatus(ModDependencyAnalysisStatus status) => status switch
+    {
+        ModDependencyAnalysisStatus.NotAnalyzed => "Nie przeanalizowano",
+        ModDependencyAnalysisStatus.Analyzing => "Analiza w toku",
+        ModDependencyAnalysisStatus.NoDependencies => "Nie wykryto deklarowanych zależności",
+        ModDependencyAnalysisStatus.Succeeded => "Zakończona",
+        ModDependencyAnalysisStatus.Partial => "Częściowa",
+        ModDependencyAnalysisStatus.Failed or ModDependencyAnalysisStatus.AnalysisFailed => "Błąd analizy",
+        ModDependencyAnalysisStatus.ManifestNotFound => "Nie znaleziono manifestu",
+        ModDependencyAnalysisStatus.Ambiguous => "Niejednoznaczna",
+        _ => "Nieznana"
+    };
+
+    private static string DescribeVersionConstraint(ModDependencyVersionConstraintKind kind) => kind switch
+    {
+        ModDependencyVersionConstraintKind.Minimum => "Minimalna",
+        ModDependencyVersionConstraintKind.Exact => "Dokładna",
+        ModDependencyVersionConstraintKind.Range => "Zakres",
+        _ => "Nieznana"
+    };
+
+    private static string DescribeConfidence(ModIdentityConfidence confidence) => confidence switch
+    {
+        ModIdentityConfidence.Confirmed => "Potwierdzona",
+        ModIdentityConfidence.Inferred => "Wywnioskowana",
+        _ => "Nieznana"
+    };
+    private static string DescribeLoadOrderIssue(ModLoadOrderIssueKind kind) => kind switch
+    {
+        ModLoadOrderIssueKind.DependencyCycle => "Cykl zależności",
+        ModLoadOrderIssueKind.ConflictingRequirements => "Sprzeczne reguły kolejności",
+        ModLoadOrderIssueKind.InvalidOrder => "Niespełnione wymaganie kolejności",
+        _ => "Brak danych do weryfikacji"
+    };
+    public Guid? VerificationGameId { get; init; }
+    public Guid? VerificationModId { get; init; }
+    public string? VerificationCode { get; init; }
+    public string? VerificationPath { get; init; }
+    public bool CanRecoverDeployment =>
+        VerificationCode is "OrphanDeploymentRegistryEntry"
+            or "DisabledModInRegistry"
+            or "DisabledModStillDeployed"
+        && VerificationGameId is not null
+        && VerificationModId is not null
+        && !string.IsNullOrWhiteSpace(VerificationPath);
+}
 
 public sealed partial class MainWindowViewModel : ObservableObject
 {
+    private enum DependentModOperation
+    {
+        None,
+        Disable,
+        Delete,
+        Restart
+    }
+
     private static bool _isAvaloniaUiAvailable;
 
     public static void EnableAvaloniaUiDispatcher() =>
@@ -82,10 +335,21 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private readonly IGameEngineDetector? _engineDetector;
     private readonly IModRepository? _modRepository;
     private readonly IModLibraryService? _modLibraryService;
+    private readonly IModDependencyCheckService? _modDependencyCheckService;
+    private readonly IModDependencyGraphService? _modDependencyGraphService;
+    private readonly IModLoadOrderService? _modLoadOrderService;
+    private readonly IModCompatibilityService? _modCompatibilityService;
+    private readonly IDependencyNotificationService? _dependencyNotifications;
+    private readonly SemaphoreSlim _dependencyNotificationRefreshLock = new(1, 1);
     private readonly IModWarehouseService? _modWarehouse;
     private readonly IRelayShieldService? _relayShield;
     private readonly ISafeScanService? _safeScan;
     private readonly IModShieldResults? _modShieldResults;
+    private readonly IModLoaderService? _modLoaderService;
+    private readonly IRunningGameDetector? _runningGameDetector;
+    private readonly IGameBackupService? _gameBackups;
+    private readonly IBackgroundVerificationService? _backgroundVerification;
+    private readonly IGameOperationState? _gameOperations;
     private readonly IAppDataPaths _appDataPaths;
     private readonly IOperationLogger _logger;
     private readonly IErrorHandler _errorHandler;
@@ -94,8 +358,16 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private readonly TimeSpan _idleReturnDelay;
     private readonly List<UiSnapshot> _history = [];
     private readonly List<ModCardViewModel> _allModCards = [];
+    private DependentModOperation _pendingDependentModOperation;
+    private Guid[] _pendingDependentModIds = [];
     private readonly List<string> _pendingModArchivePaths = [];
+    private ModLoaderInstallPlan? _pendingLoaderPlan;
+    private Game? _pendingLoaderGame;
+    private ModCardViewModel? _pendingLoaderModCard;
+    private IReadOnlyList<string> _pendingLoaderExistingFiles = [];
+    private CancellationTokenSource? _loaderInstallCancellation;
     private DispatcherTimer? _runningGameTimer;
+    private RunningGameCheck? _runningGameCheck;
     private FileSystemWatcher? _modScanWatcher;
     private readonly Dictionary<string, FileSystemWatcher> _externalModScanWatchers = new(StringComparer.OrdinalIgnoreCase);
     private long _modScanRefreshVersion;
@@ -106,6 +378,15 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private readonly Dictionary<string, byte[]> _catalogPreviewImageCache = new(StringComparer.Ordinal);
     private int _historyIndex;
     private CancellationTokenSource? _engineCancellation;
+    private CancellationTokenSource? _backgroundVerificationCancellation;
+    private volatile bool _isBackgroundVerificationStopped;
+    private readonly ConcurrentDictionary<string, byte> _backgroundVerificationNotificationKeys =
+        new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, string> _dependencyCheckNotificationKeys =
+        new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<Guid, byte> _installRecoveryNotificationKeys = new();
+    private readonly ConcurrentDictionary<Guid, ModCompatibilityRecord> _compatibilityRecords = new();
+    private int _compatibilityPulseVersion;
     [ObservableProperty]
     private bool _isSafeScanRunning;
     [ObservableProperty]
@@ -118,9 +399,45 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private bool _hasVirusScanData;
     [ObservableProperty]
     private string _virusScanStatus = "BRAK DANYCH";
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CompatibilityRingValue))]
+    [NotifyPropertyChangedFor(nameof(CompatibilityProgressText))]
+    private int _compatibilityVerificationProgress;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasCompatibilityDataOrProgress))]
+    [NotifyPropertyChangedFor(nameof(CompatibilityRingValue))]
+    [NotifyPropertyChangedFor(nameof(CompatibilityProgressText))]
+    [NotifyPropertyChangedFor(nameof(CompatibilityStatusDisplay))]
+    [NotifyPropertyChangedFor(nameof(CompatibilityRingColor))]
+    [NotifyPropertyChangedFor(nameof(CompatibilityRingBrush))]
+    [NotifyPropertyChangedFor(nameof(CompatibilityAutomationName))]
+    private bool _isCompatibilityVerifying;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasCompatibilityDataOrProgress))]
+    [NotifyPropertyChangedFor(nameof(CompatibilityProgressText))]
+    [NotifyPropertyChangedFor(nameof(CompatibilityAutomationName))]
+    private bool _hasCompatibilityData;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CompatibilityRingValue))]
+    [NotifyPropertyChangedFor(nameof(CompatibilityProgressText))]
+    [NotifyPropertyChangedFor(nameof(CompatibilityAutomationName))]
+    private int _modCompatibilityPercent;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CompatibilityRingColor))]
+    [NotifyPropertyChangedFor(nameof(CompatibilityRingBrush))]
+    [NotifyPropertyChangedFor(nameof(CompatibilityAutomationName))]
+    private string _modCompatibilityColorHex = "#4D5A66";
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CompatibilityStatusDisplay))]
+    [NotifyPropertyChangedFor(nameof(CompatibilityAutomationName))]
+    private string _modCompatibilityStatus = "BRAK DANYCH";
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CompatibilityAlertGlowOpacity))]
+    private bool _isCompatibilitySeverePulse;
     private CancellationTokenSource? _pathDetectionCancellation;
     private CancellationTokenSource? _catalogCancellation;
     private CancellationToken _bannerCancellationToken;
+    private bool _hasBannerHost;
     private CancellationTokenSource? _artworkCancellation;
     private bool _isChangingUiState;
     private bool _isApplyingDetection;
@@ -148,13 +465,45 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(IsEditGameModalOpen))]
     [NotifyPropertyChangedFor(nameof(IsDeleteConfirmationOpen))]
     [NotifyPropertyChangedFor(nameof(IsDeleteModConfirmationOpen))]
+    [NotifyPropertyChangedFor(nameof(IsLoadOrderModalOpen))]
+    [NotifyPropertyChangedFor(nameof(LoadOrderDialogOpacity))]
     [NotifyPropertyChangedFor(nameof(GameModalTitle))]
     [NotifyPropertyChangedFor(nameof(GameSaveButtonText))]
     [NotifyPropertyChangedFor(nameof(IsAnyModalOpen))]
+    [NotifyPropertyChangedFor(nameof(IsOverlayHitTestVisible))]
     [NotifyPropertyChangedFor(nameof(BackdropBlurRadius))]
     [NotifyPropertyChangedFor(nameof(AmbientBlurRadius))]
     [NotifyPropertyChangedFor(nameof(ModalOverlayOpacity))]
     private RelayModal _currentModal;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsAnyModalOpen))]
+    [NotifyPropertyChangedFor(nameof(IsOverlayHitTestVisible))]
+    [NotifyPropertyChangedFor(nameof(BackdropBlurRadius))]
+    [NotifyPropertyChangedFor(nameof(AmbientBlurRadius))]
+    [NotifyPropertyChangedFor(nameof(ModalOverlayOpacity))]
+    private bool _isLoaderConfirmationOpen;
+
+    [ObservableProperty]
+    private string _loaderConfirmationTitle = string.Empty;
+
+    [ObservableProperty]
+    private string _loaderConfirmationMessage = string.Empty;
+
+    [ObservableProperty]
+    private string _loaderExistingFilesText = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(LoaderConfirmationActionText))]
+    private bool _isLoaderReplacementConfirmation;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(LoaderConfirmationActionText))]
+    private bool _isLoaderConfirmationError;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(LoaderConfirmationCancelText))]
+    private bool _isLoaderInstallationInProgress;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(AmbientBlurRadius))]
@@ -226,7 +575,24 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private string _addGameValidationMessage = string.Empty;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanCheckLoadOrder))]
     private GameCardViewModel? _selectedGame;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanCheckLoadOrder))]
+    private bool _isLoadOrderCheckRunning;
+
+    [ObservableProperty]
+    private string _loadOrderResultTitle = string.Empty;
+
+    [ObservableProperty]
+    private string _loadOrderResultLabel = string.Empty;
+
+    [ObservableProperty]
+    private string _loadOrderResultMessage = string.Empty;
+
+    [ObservableProperty]
+    private string _loadOrderResultNotice = string.Empty;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(GameArtworkOpacity))]
@@ -273,7 +639,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private double _checkRevealProgress;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasNotifications))]
     private RelayNotification? _latestNotification;
 
     [ObservableProperty]
@@ -281,9 +646,27 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private RelayNotification? _selectedNotification;
 
     [ObservableProperty]
+    private bool _isDependencyDetailsExpanded;
+    [ObservableProperty]
+    private bool _isDependencyOperationConfirmation;
+    [ObservableProperty]
+    private string _dependentModsText = string.Empty;
+    [ObservableProperty]
+    private string _dependentActionButtonText = "Potwierdź";
+    [ObservableProperty]
+    private string _dependentOperationTitle = "Potwierdź operację";
+    [ObservableProperty]
+    private string _dependentOperationMessage = string.Empty;
+
+    [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ModalOverlayOpacity))]
     [NotifyPropertyChangedFor(nameof(IsOverlayHitTestVisible))]
     private bool _isRestoreConfirmationOpen;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ModalOverlayOpacity))]
+    [NotifyPropertyChangedFor(nameof(IsOverlayHitTestVisible))]
+    private bool _isDeploymentRecoveryConfirmationOpen;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(FinishFlashOpacity))]
@@ -346,7 +729,17 @@ public sealed partial class MainWindowViewModel : ObservableObject
         IGameArtworkService? gameArtwork = null,
         IRelayShieldService? relayShield = null,
         ISafeScanService? safeScan = null,
-        IModShieldResults? modShieldResults = null)
+        IModShieldResults? modShieldResults = null,
+        IRunningGameDetector? runningGameDetector = null,
+        IGameBackupService? gameBackups = null,
+        IBackgroundVerificationService? backgroundVerification = null,
+        IModLoaderService? modLoaderService = null,
+        IModDependencyCheckService? modDependencyCheckService = null,
+        IGameOperationState? gameOperations = null,
+        IDependencyNotificationService? dependencyNotifications = null,
+        IModDependencyGraphService? modDependencyGraphService = null,
+        IModLoadOrderService? modLoadOrderService = null,
+        IModCompatibilityService? modCompatibilityService = null)
     {
         _filePicker = filePicker;
         _settingsStore = settingsStore;
@@ -359,10 +752,20 @@ public sealed partial class MainWindowViewModel : ObservableObject
         _engineDetector = engineDetector;
         _modRepository = modRepository;
         _modLibraryService = modLibraryService;
+        _modDependencyCheckService = modDependencyCheckService;
+        _modDependencyGraphService = modDependencyGraphService;
+        _modLoadOrderService = modLoadOrderService;
+        _modCompatibilityService = modCompatibilityService;
+        _dependencyNotifications = dependencyNotifications;
         _modWarehouse = modWarehouse;
         _relayShield = relayShield;
         _safeScan = safeScan;
         _modShieldResults = modShieldResults;
+        _modLoaderService = modLoaderService;
+        _runningGameDetector = runningGameDetector;
+        _gameBackups = gameBackups;
+        _backgroundVerification = backgroundVerification;
+        _gameOperations = gameOperations;
         if (_relayShield is not null)
             _relayShield.ProgressChanged += OnRelayShieldProgressChanged;
         if (_safeScan is not null)
@@ -382,13 +785,19 @@ public sealed partial class MainWindowViewModel : ObservableObject
         ModLibraryItems = [];
         CatalogSuggestions = [];
         CatalogSuggestions.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasCatalogSuggestions));
+        Notifications.CollectionChanged += (_, _) =>
+        {
+            OnPropertyChanged(nameof(HasNotifications));
+            OnPropertyChanged(nameof(UnreadNotificationCount));
+            OnPropertyChanged(nameof(HasUnreadNotifications));
+        };
         _history.Add(CaptureState());
     }
 
     public void SetNotificationsOpen(bool isOpen)
     {
         IsNotificationsOpen = isOpen;
-        if (!isOpen)
+        if (!isOpen && !IsDeploymentRecoveryConfirmationOpen)
         {
             SelectedNotification = null;
             IsRestoreConfirmationOpen = false;
@@ -401,8 +810,12 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [RelayCommand]
     private void SelectNotification(RelayNotification notification)
     {
+        IsDependencyDetailsExpanded = false;
+        if (!notification.IsRead && !notification.IsDependencyNotification)
+            notification = MarkLocalNotificationRead(notification);
         SelectedNotification = notification;
-        if (notification.Title.Contains("zagrożenie", StringComparison.OrdinalIgnoreCase)
+        if ((notification.Title.Contains("zagrożenie", StringComparison.OrdinalIgnoreCase)
+                || notification.Title.Contains("BŁĄD INSTALACJI", StringComparison.OrdinalIgnoreCase))
             && EngineState == RelayEngineState.Error)
         {
             IsFinishFlashVisible = false;
@@ -418,11 +831,240 @@ public sealed partial class MainWindowViewModel : ObservableObject
     }
 
     [RelayCommand]
+    private void ShowDependencyDetails() => IsDependencyDetailsExpanded = true;
+
+    [RelayCommand]
+    private void BackToNotifications()
+    {
+        SelectedNotification = null;
+        IsDependencyDetailsExpanded = false;
+    }
+
+    private RelayNotification MarkLocalNotificationRead(RelayNotification notification)
+    {
+        for (var index = 0; index < Notifications.Count; index++)
+        {
+            if (!ReferenceEquals(Notifications[index], notification))
+                continue;
+            var updated = notification with { IsRead = true };
+            Notifications[index] = updated;
+            if (ReferenceEquals(LatestNotification, notification))
+                LatestNotification = updated;
+            if (ReferenceEquals(SelectedNotification, notification))
+                SelectedNotification = updated;
+            return updated;
+        }
+        return notification;
+    }
+
+    [RelayCommand]
+    private Task IgnoreNotificationAsync(RelayNotification notification) =>
+        MarkNotificationReadAsync(notification);
+
+    private async Task<bool> MarkNotificationReadAsync(RelayNotification notification)
+    {
+        if (notification.Dependency is not { } dependency)
+        {
+            MarkLocalNotificationRead(notification);
+            return true;
+        }
+        try
+        {
+            if (_dependencyNotifications is null)
+                throw new InvalidOperationException("Rejestr powiadomień zależności jest niedostępny.");
+            if (!await _dependencyNotifications.AcknowledgeAsync(dependency.Id, dependency.UpdatedAt))
+            {
+                await _logger.WriteAsync("INFO", $"Dependency notification {dependency.Id} changed before acknowledgement.");
+                await ApplyDependencyNotificationsAsync();
+                return false;
+            }
+            await ApplyDependencyNotificationsAsync();
+            return true;
+        }
+        catch (Exception exception)
+        {
+            await _errorHandler.HandleAsync(exception, "Potwierdzenie powiadomienia zależności");
+            return false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task AcknowledgeDependencyNotificationAsync()
+    {
+        if (SelectedNotification is not { IsDependencyNotification: true } notification)
+            return;
+        if (await MarkNotificationReadAsync(notification))
+        {
+            SelectedNotification = null;
+            IsDependencyDetailsExpanded = false;
+        }
+    }
+
+    [RelayCommand]
     private void OpenRestoreConfirmation()
     {
         if (SelectedNotification?.CanRestore != true)
             return;
         IsRestoreConfirmationOpen = true;
+        IsNotificationsOpen = false;
+    }
+
+    [RelayCommand]
+    private void OpenDeploymentRecoveryConfirmation()
+    {
+        if (SelectedNotification?.CanRecoverDeployment != true)
+            return;
+        IsDeploymentRecoveryConfirmationOpen = true;
+        IsNotificationsOpen = false;
+    }
+
+    [RelayCommand]
+    private void CloseDeploymentRecoveryConfirmation()
+    {
+        IsDeploymentRecoveryConfirmationOpen = false;
+    }
+
+    [RelayCommand]
+    private async Task ConfirmDeploymentRecoveryAsync(CancellationToken cancellationToken = default)
+    {
+        var notification = SelectedNotification;
+        if (notification?.CanRecoverDeployment != true)
+            return;
+
+        await _logger.WriteAsync(
+            "INFO",
+            $"Deployment recovery requested for game {notification.VerificationGameId}, mod {notification.VerificationModId}, path {notification.VerificationPath}.",
+            cancellationToken);
+        IsDeploymentRecoveryConfirmationOpen = false;
+        try
+        {
+            if (_gameRepository is null || _modRepository is null || _modLibraryService is null)
+                throw new InvalidOperationException("Usługa odzyskiwania wdrożeń nie jest dostępna.");
+
+            var game = (await _gameRepository.GetAllAsync(cancellationToken))
+                .FirstOrDefault(candidate => candidate.Id == notification.VerificationGameId);
+            if (game is null)
+            {
+                UpdateVerificationNotification(
+                    notification,
+                    "Gra nie jest już w bibliotece; odzyskiwanie zostało zablokowane.");
+                return;
+            }
+            if (_runningGameDetector is not null
+                && await _runningGameDetector.IsRunningAsync(game, cancellationToken))
+            {
+                UpdateVerificationNotification(
+                    notification,
+                    "Gra jest uruchomiona. Zamknij ją i ponów odzyskiwanie.");
+                return;
+            }
+
+            if (!TryBeginGameOperation(game.Id, out var operation))
+            {
+                UpdateVerificationNotification(
+                    notification,
+                    "Inna operacja dla tej gry jest już w toku. Ponów odzyskiwanie po jej zakończeniu.");
+                return;
+            }
+            using var operationLease = operation;
+            var mods = await _modRepository.GetByGameAsync(game.Id, cancellationToken);
+            var mod = mods.FirstOrDefault(candidate => candidate.Id == notification.VerificationModId);
+            ModDeploymentRecoveryResult result;
+            if (notification.VerificationCode == "OrphanDeploymentRegistryEntry" || mod is null)
+            {
+                result = await _modLibraryService.RecoverOrphanedDeploymentAsync(
+                    game,
+                    notification.VerificationModId!.Value,
+                    notification.VerificationPath!,
+                    cancellationToken);
+            }
+            else
+            {
+                var dependents = await GetActiveDependentsAsync(game, mod, cancellationToken);
+                if (dependents.Count > 0)
+                {
+                    var modCard = _allModCards.FirstOrDefault(candidate => candidate.Id == mod.Id);
+                    if (modCard is null)
+                    {
+                        UpdateVerificationNotification(
+                            notification,
+                            "Aktywne mody zależą od tego moda. Otwórz jego bibliotekę, aby potwierdzić ich wspólne wyłączenie.");
+                        return;
+                    }
+
+                    OpenDependentOperationConfirmation(
+                        modCard,
+                        DependentModOperation.Disable,
+                        dependents);
+                    AddModOperationNotification(
+                        "Wykryto próbę wyłączenia wymaganej zależności",
+                        game,
+                        mod,
+                        "Odzyskiwanie wdrożenia wymaga wyłączenia aktywnych modów zależnych.",
+                        dependents.Select(item => item.Mod.Name));
+                    return;
+                }
+
+                var disabled = await _modLibraryService.DisableAsync(mod, cancellationToken);
+                var updated = mod with
+                {
+                    Status = disabled.Status,
+                    CopiedFilesJson = JsonSerializer.Serialize(disabled.CopiedFiles),
+                    BackupFilesJson = JsonSerializer.Serialize(disabled.BackupFiles),
+                    DeploymentFilesJson = JsonSerializer.Serialize(disabled.DeploymentFiles),
+                    DeploymentMethod = disabled.DeploymentMethod,
+                    ErrorMessage = disabled.ErrorMessage
+                };
+                await _modRepository.UpsertAsync(updated, cancellationToken);
+                _allModCards.FirstOrDefault(card => card.Id == mod.Id)?.Update(updated);
+                result = new ModDeploymentRecoveryResult
+                {
+                    Completed = disabled.Status is not "OSTRZEŻENIE" and not "BŁĄD",
+                    Description = disabled.ErrorMessage
+                        ?? "Wdrożenie moda zostało bezpiecznie wyłączone."
+                };
+            }
+
+            if (result.Completed)
+            {
+                Notifications.Remove(notification);
+                SelectedNotification = null;
+                await _logger.WriteAsync(
+                    "INFO",
+                    $"Deployment recovery completed for game {notification.VerificationGameId}, mod {notification.VerificationModId}, path {notification.VerificationPath}: {result.Description}",
+                    cancellationToken);
+            }
+            else
+            {
+                UpdateVerificationNotification(notification, result.Description);
+                await _logger.WriteAsync(
+                    "WARN",
+                    $"Deployment recovery blocked for game {notification.VerificationGameId}, mod {notification.VerificationModId}, path {notification.VerificationPath}: {result.Description}",
+                    cancellationToken);
+            }
+
+            await RefreshDependencyResultsAfterOperationAsync(game);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+        }
+        catch (Exception exception)
+        {
+            UpdateVerificationNotification(
+                notification,
+                $"Nie udało się bezpiecznie cofnąć wdrożenia: {exception.Message}");
+            await _errorHandler.HandleAsync(exception, "Deployment recovery");
+        }
+    }
+
+    private void UpdateVerificationNotification(RelayNotification notification, string message)
+    {
+        var updated = notification with { Message = message };
+        var index = Notifications.IndexOf(notification);
+        if (index >= 0)
+            Notifications[index] = updated;
+        if (ReferenceEquals(SelectedNotification, notification))
+            SelectedNotification = updated;
     }
 
     [RelayCommand]
@@ -438,7 +1080,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             Notifications.Remove(SelectedNotification);
         SelectedNotification = null;
         IsRestoreConfirmationOpen = false;
-        OnPropertyChanged(nameof(HasNotifications));
+        IsDeploymentRecoveryConfirmationOpen = false;
 
         IsFinishFlashVisible = false;
         CheckRevealProgress = 0;
@@ -465,6 +1107,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 UseShellExecute = true
             });
         }
+
         catch (Exception exception)
         {
             _ = _errorHandler.HandleAsync(
@@ -482,7 +1125,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public ObservableCollection<ModCardViewModel> ModLibraryItems { get; }
     public ObservableCollection<CatalogSuggestionViewModel> CatalogSuggestions { get; }
     public ObservableCollection<RelayNotification> Notifications { get; } = [];
+    public ObservableCollection<LoadOrderDisplayMod> LoadOrderModalMods { get; } = [];
     public bool HasNotifications => Notifications.Count > 0;
+    public int UnreadNotificationCount => Notifications.Count(notification => !notification.IsRead);
+    public bool HasUnreadNotifications => UnreadNotificationCount > 0;
     public bool IsThreatDetailsVisible => SelectedNotification is not null;
     public bool HasCatalogSuggestions => CatalogSuggestions.Count > 0;
     public bool IsCatalogGameMatched => _matchedCatalogGame is not null;
@@ -500,14 +1146,35 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public bool IsAddModModalOpen => CurrentModal == RelayModal.AddMod;
     public bool IsEditGameModalOpen => CurrentModal == RelayModal.EditGame;
     public bool IsDeleteConfirmationOpen => CurrentModal == RelayModal.ConfirmDelete;
-    public bool IsDeleteModConfirmationOpen => CurrentModal == RelayModal.ConfirmDeleteMod;
-    public bool IsAnyModalOpen => CurrentModal != RelayModal.None;
-    public bool IsOverlayHitTestVisible => IsAnyModalOpen || IsRestoreConfirmationOpen;
+    public bool IsLoadOrderModalOpen => CurrentModal == RelayModal.LoadOrderResult;
+    public bool CanCheckLoadOrder =>
+        SelectedGame is not null && _modLoadOrderService is not null && !IsLoadOrderCheckRunning;
+    public bool CanApplyLoadOrder => false;
+    public double LoadOrderDialogOpacity => IsLoadOrderModalOpen ? 1 : 0;
+    public string LoadOrderApplyUnavailableMessage =>
+        "Obecne loadery nie udostępniają obsługiwanego mechanizmu zmiany rzeczywistej kolejności. Relay może ją tylko przewidywać.";
+    public bool IsDeleteModConfirmationOpen =>
+        CurrentModal is RelayModal.ConfirmDeleteMod or RelayModal.ConfirmDependentModOperation;
+    public bool IsRestartConfirmationDescriptionVisible =>
+        IsRestartModConfirmation && !IsDependencyOperationConfirmation;
+    public bool IsDeleteConfirmationDescriptionVisible =>
+        !IsRestartModConfirmation && !IsDependencyOperationConfirmation;
+    public bool IsDisableModConfirmationOpen =>
+        CurrentModal == RelayModal.ConfirmDependentModOperation
+        && _pendingDependentModOperation == DependentModOperation.Disable;
+    public bool HasDependentMods => !string.IsNullOrWhiteSpace(DependentModsText);
+    public bool IsAnyModalOpen => CurrentModal != RelayModal.None || IsLoaderConfirmationOpen;
+    public bool IsOverlayHitTestVisible =>
+        IsAnyModalOpen || IsRestoreConfirmationOpen || IsDeploymentRecoveryConfirmationOpen;
+    public string LoaderConfirmationActionText =>
+        IsLoaderReplacementConfirmation ? "Zastąp pliki" : "Pobierz i zainstaluj";
+    public string LoaderConfirmationCancelText =>
+        IsLoaderInstallationInProgress ? "Anuluj operację" : "Anuluj";
     public bool IsGameOptionsOpen => _optionsGameId is not null;
     public bool HasGameIconPreview => !string.IsNullOrWhiteSpace(GameIconPath) && File.Exists(GameIconPath);
     public bool IsEditingGame => _editingGameId.HasValue;
     public string GameModalTitle => IsEditingGame ? "Edytuj grę" : "Dodaj grę";
-    public string GameSaveButtonText => IsEditingGame ? "Zapisz zmiany" : "Dodaj grę";
+    public string GameSaveButtonText => IsEditingGame ? "ZAPISZ ZMIANY" : "DODAJ GRĘ";
     public double LibraryMenuBlurRadius =>
         IsGameOptionsOpen || IsModOptionsOpen || IsNotificationsOpen ? 10 : 0;
     public double LibraryMenuOpacity => IsGameOptionsOpen || IsModOptionsOpen ? 0.58 : 1;
@@ -516,7 +1183,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public double NaviPanelHeight => IsNaviExpanded ? 92 : 32;
     public double BackdropBlurRadius => IsAnyModalOpen ? 10 : 0;
     public double AmbientBlurRadius => Math.Max(BackdropBlurRadius, Math.Max(NaviBackdropBlurRadius, LibraryMenuBlurRadius));
-    public double ModalOverlayOpacity => IsAnyModalOpen || IsRestoreConfirmationOpen ? 1 : 0;
+    public double ModalOverlayOpacity =>
+        IsAnyModalOpen || IsRestoreConfirmationOpen || IsDeploymentRecoveryConfirmationOpen ? 1 : 0;
     public double NaviBackdropBlurRadius => IsNaviExpanded ? 6.5 : 0;
     public double NaviOverlayOpacity => IsNaviExpanded ? 1 : 0;
     public bool CanGoBack => _historyIndex > 0;
@@ -577,7 +1245,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
         RelayEngineState.Working => "PROCESSING",
         RelayEngineState.Completed => "FINISH",
-        RelayEngineState.Error => "THREAT",
+        RelayEngineState.Error => _engineTitleOverride == "ZAGROŻENIE" ? "THREAT" : "ERROR",
         _ => "IDLE"
     };
     public string EngineTitle => EngineState switch
@@ -603,6 +1271,36 @@ public sealed partial class MainWindowViewModel : ObservableObject
             : VirusScanProgress >= 75
                 ? new SolidColorBrush(Color.Parse("#FFC52E"))
                 : new SolidColorBrush(Color.Parse("#FF4F58"));
+    public bool HasCompatibilityDataOrProgress => HasCompatibilityData || IsCompatibilityVerifying;
+    public string CompatibilityProgressText => IsCompatibilityVerifying
+        ? $"{CompatibilityVerificationProgress}%"
+        : HasCompatibilityData
+            ? $"{ModCompatibilityPercent}%"
+            : "BRAK DANYCH";
+    public string CompatibilityStatusDisplay => IsCompatibilityVerifying
+        ? "Weryfikowanie kompatybilności..."
+        : ModCompatibilityStatus;
+    public double CompatibilityRingValue => IsCompatibilityVerifying
+        ? CompatibilityVerificationProgress
+        : HasCompatibilityData
+            ? ModCompatibilityPercent
+            : 0;
+    public Color CompatibilityRingColor => IsCompatibilityVerifying
+        ? Color.Parse("#009DFF")
+        : ParseCompatibilityColor(ModCompatibilityColorHex);
+    public IBrush CompatibilityRingBrush => new SolidColorBrush(CompatibilityRingColor);
+    public double CompatibilityAlertGlowOpacity => IsCompatibilitySeverePulse ? 0.88 : 0;
+    public string CompatibilityAutomationName =>
+        $"Mod Compatibility: {CompatibilityProgressText}, {CompatibilityStatusDisplay}";
+    private static Color ParseCompatibilityColor(string colorHex) =>
+        colorHex.ToUpperInvariant() switch
+        {
+            "#009DFF" => Color.Parse("#009DFF"),
+            "#FFC52E" => Color.Parse("#FFC52E"),
+            "#FF4F58" => Color.Parse("#FF4F58"),
+            _ => Color.Parse("#4D5A66")
+        };
+
     public IBrush EngineBrush => EngineState switch
     {
         RelayEngineState.Working => new SolidColorBrush(Color.Parse("#55AEFF")),
@@ -622,9 +1320,16 @@ public sealed partial class MainWindowViewModel : ObservableObject
         storedGames = await ResolveMissingSteamAppIdsAsync(storedGames, cancellationToken);
         foreach (var game in storedGames)
         {
+            if (_gameBackups is not null)
+                await _gameBackups.EnsureGameFolderAsync(game, cancellationToken);
             var card = new GameCardViewModel(game);
             Games.Add(card);
         }
+        await LoadSavedCompatibilityRecordsAsync(storedGames, cancellationToken);
+        if (_dependencyNotifications is not null)
+            await ApplyDependencyNotificationsAsync(cancellationToken);
+        if (_hasBannerHost)
+            LoadGameBanners(_bannerCancellationToken);
 
         if (_modWarehouse is not null && _modRepository is not null)
         {
@@ -639,10 +1344,57 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
         if (_engineDetector is not null)
             _ = RefreshEngineStatusesAsync(storedGames, cancellationToken);
+        Task safeScanRecovery = Task.CompletedTask;
         if (_safeScan is not null
             && !storedGames.Any(game => IsGameProcessRunning(game)))
         {
-            _ = RecoverSafeScanAsync(cancellationToken);
+            safeScanRecovery = RecoverSafeScanAsync(cancellationToken);
+        }
+        var startupRecovery = RecoverInstallationTransactionsAfterStartupAsync(
+            safeScanRecovery,
+            cancellationToken);
+        _ = StartBackgroundVerificationAfterStartupAsync(startupRecovery, cancellationToken);
+    }
+
+    private async Task RecoverInstallationTransactionsAfterStartupAsync(
+        Task safeScanRecovery,
+        CancellationToken cancellationToken)
+    {
+        await safeScanRecovery;
+        if (_modLibraryService is null)
+            return;
+
+        try
+        {
+            var results = await _modLibraryService.RecoverInterruptedInstallsAsync(cancellationToken);
+            foreach (var result in results)
+            {
+                if (!_installRecoveryNotificationKeys.TryAdd(result.TransactionId, 0))
+                    continue;
+
+                await ShowInstallationFailureAsync(
+                    result.ModName,
+                    result.Description,
+                    result.RollbackCompleted,
+                    cancellationToken);
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+        }
+        catch (Exception exception)
+        {
+            await _logger.WriteAsync(
+                "ERROR",
+                $"Interrupted installation recovery failed: {exception}",
+                CancellationToken.None);
+            await ShowInstallationFailureAsync(
+                "Odzyskiwanie instalacji",
+                $"Relay nie mógł zweryfikować ani bezpiecznie cofnąć przerwanej instalacji. "
+                    + $"Szczegóły: {exception.Message} Zamknij uruchomione gry, sprawdź dostęp do plików "
+                    + "i ponownie uruchom Relay. Nie zmieniaj ręcznie plików wskazanych w powiadomieniu.",
+                rollbackCompleted: false,
+                CancellationToken.None);
         }
     }
 
@@ -654,13 +1406,330 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             await _safeScan.RecoverInterruptedSessionsAsync(cancellationToken);
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+        }
         catch (Exception exception)
         {
             await _logger.WriteAsync(
                 "ERROR",
                 $"Safe Scan recovery failed: {exception}",
-                cancellationToken);
+                CancellationToken.None);
+            await RunOnUiThreadAsync(() =>
+            {
+                var notification = new RelayNotification(
+                    "Odzyskiwanie Safe Scan",
+                    exception.Message,
+                    DateTimeOffset.Now)
+                {
+                    VerificationCode = "SafeScanRecovery"
+                };
+                Notifications.Insert(0, notification);
+                LatestNotification = notification;
+            });
         }
+    }
+
+    private async Task StartBackgroundVerificationAfterStartupAsync(
+        Task recoveryTask,
+        CancellationToken initializationToken)
+    {
+        try
+        {
+            await recoveryTask;
+            initializationToken.ThrowIfCancellationRequested();
+            if (_backgroundVerification is null || _isBackgroundVerificationStopped)
+                return;
+
+            _backgroundVerificationCancellation?.Cancel();
+            _backgroundVerificationCancellation?.Dispose();
+            var cancellation = new CancellationTokenSource();
+            _backgroundVerificationCancellation = cancellation;
+            _ = Task.Run(() => RunBackgroundVerificationLoopAsync(cancellation.Token));
+        }
+        catch (OperationCanceledException) when (initializationToken.IsCancellationRequested)
+        {
+        }
+        catch (Exception exception)
+        {
+            await _logger.WriteAsync(
+                "ERROR",
+                $"Unable to start background verification: {exception}",
+                CancellationToken.None);
+        }
+    }
+
+    private async Task RunBackgroundVerificationLoopAsync(CancellationToken cancellationToken)
+    {
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            try
+            {
+                var result = await _backgroundVerification!.VerifyAsync(cancellationToken);
+                await PublishBackgroundVerificationIssuesAsync(result.Issues, cancellationToken);
+                await ApplyBackgroundCompatibilityResultsAsync(result.CompatibilityResults);
+                if (SelectedGame is { } selectedGame
+                    && !result.CompatibilityResults.ContainsKey(selectedGame.Id))
+                {
+                    await LoadSelectedCompatibilityAsync(
+                        selectedGame,
+                        cancellationToken,
+                        flashNewIssue: false);
+                }
+                if (_dependencyNotifications is not null)
+                {
+                    await _dependencyNotifications.RefreshBackgroundAsync(cancellationToken);
+                    await ApplyDependencyNotificationsAsync(cancellationToken);
+                }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception exception)
+            {
+                await _logger.WriteAsync(
+                    "ERROR",
+                    $"Background verification run failed: {exception}",
+                    CancellationToken.None);
+                if (cancellationToken.IsCancellationRequested)
+                    return;
+                var issue = new BackgroundVerificationIssue
+                {
+                    GameId = Guid.Empty,
+                    GameName = "Relay",
+                    Code = "BackgroundVerificationFailed",
+                    Path = string.Empty,
+                    Description = $"Nie udało się wykonać weryfikacji w tle: {exception.Message}"
+                };
+                await PublishBackgroundVerificationIssuesAsync([issue], cancellationToken);
+            }
+
+            try
+            {
+                await Task.Delay(TimeSpan.FromMinutes(15), cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                return;
+            }
+        }
+    }
+
+    private async Task PublishBackgroundVerificationIssuesAsync(
+        IReadOnlyList<BackgroundVerificationIssue> issues,
+        CancellationToken cancellationToken)
+    {
+        foreach (var issue in issues)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!_backgroundVerificationNotificationKeys.TryAdd(issue.Key, 0))
+                continue;
+
+            var notification = new RelayNotification(
+                "Problem wykryty podczas weryfikacji",
+                $"{issue.GameName}: {issue.Description}",
+                DateTimeOffset.Now)
+            {
+                VerificationGameId = issue.GameId,
+                VerificationModId = issue.ModId,
+                VerificationCode = issue.Code,
+                VerificationPath = issue.Path
+            };
+            await RunOnUiThreadAsync(() =>
+            {
+                if (cancellationToken.IsCancellationRequested)
+                    return;
+                Notifications.Insert(0, notification);
+                LatestNotification = notification;
+            });
+        }
+    }
+
+    private Task ApplyBackgroundCompatibilityResultsAsync(
+        IReadOnlyDictionary<Guid, ModCompatibilityRecord> records) =>
+        RunOnUiThreadAsync(() =>
+        {
+            foreach (var (gameId, record) in records)
+                ApplyCompatibilityRecord(gameId, record, flashNewIssue: true);
+        });
+
+    private async Task PublishDependencyCheckNotificationsAsync(
+        Game game,
+        IReadOnlyList<Mod> mods,
+        IReadOnlyList<ModDependencyCheckRecord> records,
+        CancellationToken cancellationToken)
+    {
+        if (_dependencyNotifications is not null)
+        {
+            await _dependencyNotifications.SynchronizeAsync(game, mods, records, cancellationToken);
+            await ApplyDependencyNotificationsAsync(cancellationToken);
+            return;
+        }
+        var modsById = mods.ToDictionary(mod => mod.Id);
+        var activeKeys = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var record in records)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!modsById.TryGetValue(record.SourceModId, out var mod)
+                || !mod.Status.Equals("AKTYWNY", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            var problems = record.Results
+                .Where(result => result.IsProblem
+                    && (result.AnalysisStatus.IsConclusive()
+                        || result.Kind == ModDependencyKind.Analysis
+                            && result.AnalysisStatus is (ModDependencyAnalysisStatus.ManifestNotFound
+                                or ModDependencyAnalysisStatus.Failed
+                                or ModDependencyAnalysisStatus.AnalysisFailed
+                                or ModDependencyAnalysisStatus.Partial
+                                or ModDependencyAnalysisStatus.Ambiguous)))
+                .ToArray();
+            var key = $"{game.Id:D}:{mod.Id:D}";
+            activeKeys.Add(key);
+            if (problems.Length == 0)
+            {
+                _dependencyCheckNotificationKeys.TryRemove(key, out _);
+                continue;
+            }
+
+            var details = string.Join(
+                Environment.NewLine,
+                problems.Select(result =>
+                    $"{result.Status}: {result.TargetIdentifier ?? (result.Kind == ModDependencyKind.Analysis ? "Analiza" : result.Kind.ToString())} — {result.Reason}"));
+            if (_dependencyCheckNotificationKeys.TryGetValue(key, out var previousDetails)
+                && previousDetails == details)
+                continue;
+            _dependencyCheckNotificationKeys[key] = details;
+            var notification = new RelayNotification(
+                "Problem z zależnościami",
+                $"{game.Name} · {mod.Name}{Environment.NewLine}{details}",
+                DateTimeOffset.Now)
+            {
+                VerificationGameId = game.Id,
+                VerificationModId = mod.Id,
+                VerificationCode = "DependencyCheck"
+            };
+            await RunOnUiThreadAsync(() =>
+            {
+                if (cancellationToken.IsCancellationRequested)
+                    return;
+                Notifications.Insert(0, notification);
+                LatestNotification = notification;
+            });
+        }
+        var prefix = $"{game.Id:D}:";
+        foreach (var key in _dependencyCheckNotificationKeys.Keys)
+        {
+            if (key.StartsWith(prefix, StringComparison.Ordinal) && !activeKeys.Contains(key))
+                _dependencyCheckNotificationKeys.TryRemove(key, out _);
+        }
+    }
+
+    private async Task ApplyDependencyNotificationsAsync(CancellationToken cancellationToken = default)
+    {
+        if (_dependencyNotifications is null)
+            return;
+        await _dependencyNotificationRefreshLock.WaitAsync(cancellationToken);
+        try
+        {
+            var notifications = await _dependencyNotifications.GetAllAsync(cancellationToken);
+            await RunOnUiThreadAsync(() =>
+            {
+                var ids = notifications.Select(item => item.Id).ToHashSet(StringComparer.Ordinal);
+                for (var index = Notifications.Count - 1; index >= 0; index--)
+                {
+                    var existing = Notifications[index].Dependency;
+                    if (existing is not null && !ids.Contains(existing.Id))
+                        Notifications.RemoveAt(index);
+                }
+                foreach (var item in notifications.Reverse())
+                {
+                    var notification = CreateDependencyNotification(item);
+                    var index = -1;
+                    for (var candidate = 0; candidate < Notifications.Count; candidate++)
+                    {
+                        if (Notifications[candidate].Dependency?.Id == item.Id)
+                        {
+                            index = candidate;
+                            break;
+                        }
+                    }
+                    if (index >= 0)
+                    {
+                        var previous = Notifications[index];
+                        Notifications[index] = notification;
+                        if (ReferenceEquals(SelectedNotification, previous))
+                            SelectedNotification = notification;
+                        if (ReferenceEquals(LatestNotification, previous))
+                            LatestNotification = notification;
+                    }
+                    else
+                    {
+                        Notifications.Insert(0, notification);
+                        if (!item.IsRead)
+                            LatestNotification = notification;
+                    }
+                }
+            });
+        }
+        finally
+        {
+            _dependencyNotificationRefreshLock.Release();
+        }
+    }
+
+    private static RelayNotification CreateDependencyNotification(DependencyNotification item)
+    {
+        var severity = item.Severity switch
+        {
+            DependencyNotificationSeverity.High => "Duży",
+            DependencyNotificationSeverity.Medium => "Średni",
+            DependencyNotificationSeverity.Low => "Mały",
+            _ => "Nieznany"
+        };
+        if (item.LoadOrderIssue is { } issue)
+        {
+            return new RelayNotification(
+                item.IsActive ? "Kolejność ładowania · " + severity : "Kolejność ładowania · rozwiązano",
+                $"{item.GameName}\n{issue.Reason}",
+                item.UpdatedAt)
+            {
+                IsRead = item.IsRead,
+                Dependency = item,
+                VerificationGameId = item.GameId,
+                VerificationModId = item.ModId,
+                VerificationCode = "LoadOrder"
+            };
+        }
+
+        var result = item.Result
+            ?? throw new InvalidDataException("Powiadomienie zależności nie zawiera wyniku ani diagnostyki kolejności.");
+        var target = result.TargetIdentifier
+            ?? (result.Kind == ModDependencyKind.GameVersion ? "Wersja gry" : "Nie ustalono");
+        return new RelayNotification(
+            item.IsActive ? "Zależności · " + severity : "Zależności · rozwiązano",
+            result.Kind == ModDependencyKind.Analysis
+                ? $"{item.GameName} · {item.ModName}\n{RelayNotification.DescribeAnalysisStatus(result.AnalysisStatus)}."
+                    + (item.IsActive ? " Nie można potwierdzić zależności." : " Analizę zweryfikowano ponownie.")
+                : $"{item.GameName} · {item.ModName}\n"
+                    + $"{RelayNotification.DescribeDependencyStatus(result.Status)}: {target}.",
+            item.UpdatedAt)
+        {
+            IsRead = item.IsRead,
+            Dependency = item,
+            VerificationGameId = item.GameId,
+            VerificationModId = item.ModId,
+            VerificationCode = "DependencyCheck"
+        };
+    }
+
+    public void StopBackgroundVerification()
+    {
+        _isBackgroundVerificationStopped = true;
+        _backgroundVerificationCancellation?.Cancel();
+        _backgroundVerificationCancellation?.Dispose();
+        _backgroundVerificationCancellation = null;
     }
 
     private async Task<IReadOnlyList<Game>> ResolveMissingSteamAppIdsAsync(
@@ -982,6 +2051,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
         if (_modScanMonitoringFailed)
             return;
+        var game = SelectedGame is { } selected && selected.Id == gameId
+            ? selected.Model
+            : null;
         var cancellation = new CancellationTokenSource();
         long version;
         lock (_modScanRefreshLock)
@@ -1006,6 +2078,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
             cancellation.Token.ThrowIfCancellationRequested();
             var mods = await Task.Run(
                 () => _modRepository!.GetByGameAsync(gameId, cancellation.Token), cancellation.Token);
+            if (game is not null)
+                await RefreshModIdentitiesAsync(game, mods, cancellation.Token);
             await RunOnUiThreadAsync(() =>
             {
                 if (version == Interlocked.Read(ref _modScanRefreshVersion) && SelectedGame?.Id == gameId)
@@ -1060,19 +2134,118 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
     }
 
+    private async Task<IReadOnlySet<Guid>> RefreshModIdentitiesAsync(
+        Game game,
+        IReadOnlyList<Mod> mods,
+        CancellationToken cancellationToken)
+    {
+        if (_modLibraryService is null || _modRepository is null)
+            return new HashSet<Guid>();
+
+        var staleIdentityModIds = new HashSet<Guid>();
+        foreach (var mod in mods)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (_modLibraryService.IsIdentityCurrent(mod))
+                continue;
+
+            try
+            {
+                var identity = await _modLibraryService.AnalyzeIdentityAsync(
+                    game,
+                    mod,
+                    cancellationToken);
+                var refreshed = mod with { Identity = identity };
+                await _modRepository.UpsertAsync(refreshed, cancellationToken);
+                if (!_modLibraryService.IsIdentityCurrent(refreshed))
+                    staleIdentityModIds.Add(mod.Id);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception exception)
+            {
+                staleIdentityModIds.Add(mod.Id);
+                await _logger.WriteAsync(
+                    "ERROR",
+                    $"Mod identity analysis failed for mod {mod.Id} in game {game.Id}: {exception}",
+                    cancellationToken);
+            }
+        }
+
+        return staleIdentityModIds;
+    }
+
     private void RefreshRunningGameStates()
     {
-        if (SelectedGame is null)
+        var selected = SelectedGame;
+        if (selected is null)
         {
+            CancelRunningGameCheck();
             foreach (var mod in ModLibraryItems)
                 mod.IsGameRunning = false;
             return;
         }
 
-        var isRunning = IsGameProcessRunning(SelectedGame.Model);
-        foreach (var mod in ModLibraryItems)
-            mod.IsGameRunning = isRunning;
+        if (_runningGameCheck is { } active && active.GameId == selected.Id)
+            return;
+
+        CancelRunningGameCheck();
+        var check = new RunningGameCheck(selected.Id, new CancellationTokenSource());
+        _runningGameCheck = check;
+        _ = RunRunningGameCheckAsync(selected.Model, check);
     }
+
+    private void CancelRunningGameCheck()
+    {
+        var check = _runningGameCheck;
+        _runningGameCheck = null;
+        check?.Cancellation.Cancel();
+    }
+
+    private async Task RunRunningGameCheckAsync(Game game, RunningGameCheck check)
+    {
+        var token = check.Cancellation.Token;
+        try
+        {
+            var isRunning = await IsGameRunningAsync(game, token);
+            await RunOnUiThreadAsync(() =>
+            {
+                if (token.IsCancellationRequested
+                    || !ReferenceEquals(_runningGameCheck, check)
+                    || SelectedGame?.Id != game.Id)
+                {
+                    return;
+                }
+
+                foreach (var mod in ModLibraryItems)
+                    mod.IsGameRunning = isRunning;
+            });
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+        }
+        catch (Exception exception)
+        {
+            await _logger.WriteAsync("WARN", $"Nie udało się sprawdzić stanu gry: {exception.Message}");
+        }
+        finally
+        {
+            await RunOnUiThreadAsync(() =>
+            {
+                if (ReferenceEquals(_runningGameCheck, check))
+                    _runningGameCheck = null;
+            });
+            check.Cancellation.Dispose();
+        }
+    }
+
+    private sealed record RunningGameCheck(Guid GameId, CancellationTokenSource Cancellation);
+
+    private Task<bool> IsGameRunningAsync(Game game, CancellationToken cancellationToken) =>
+        _runningGameDetector?.IsRunningAsync(game, cancellationToken)
+        ?? Task.FromResult(IsGameProcessRunning(game));
 
     private static bool IsGameProcessRunning(Game game)
     {
@@ -1131,9 +2304,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     public void LoadGameBanners(CancellationToken cancellationToken = default)
     {
+        _hasBannerHost = true;
         _bannerCancellationToken = cancellationToken;
         foreach (var card in Games)
         {
+            _ = LoadGameIconAsync(card, cancellationToken);
             _ = LoadGameBannerAsync(card, cancellationToken);
         }
     }
@@ -1197,7 +2372,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
         var game = card.Model;
         if (!string.Equals(game.Platform, "Steam", StringComparison.OrdinalIgnoreCase) ||
-            string.IsNullOrWhiteSpace(game.SourceAppId))
+            string.IsNullOrWhiteSpace(game.SourceAppId)
+            || !card.TryBeginBannerLoad())
         {
             return;
         }
@@ -1236,6 +2412,44 @@ public sealed partial class MainWindowViewModel : ObservableObject
         catch (Exception exception)
         {
             await _errorHandler.HandleAsync(exception, "Load game banner");
+        }
+    }
+
+    private async Task LoadGameIconAsync(GameCardViewModel card, CancellationToken cancellationToken)
+    {
+        var iconPath = card.IconPath;
+        if (!card.TryBeginIconLoad() || string.IsNullOrWhiteSpace(iconPath) || !File.Exists(iconPath))
+            return;
+
+        Bitmap? bitmap = null;
+        try
+        {
+            bitmap = await Task.Run(() =>
+            {
+                using var stream = File.OpenRead(iconPath);
+                return new Bitmap(stream);
+            }, cancellationToken);
+            await RunOnUiThreadAsync(() =>
+            {
+                if (!cancellationToken.IsCancellationRequested
+                    && Games.Contains(card)
+                    && string.Equals(card.IconPath, iconPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    card.SetIcon(bitmap);
+                    bitmap = null;
+                }
+            });
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+        }
+        catch (Exception exception)
+        {
+            await _errorHandler.HandleAsync(exception, "Load game icon");
+        }
+        finally
+        {
+            bitmap?.Dispose();
         }
     }
 
@@ -1289,7 +2503,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
             SelectedGame = game;
             ModTargetPath = game.IsGodotEngine
                 ? _modLibraryService?.FindGodotModDirectory(game.InstallPath) ?? string.Empty
-                : _modLibraryService?.FindPakDirectory(game.InstallPath) ?? string.Empty;
+                : game.IsUnityEngine
+                    ? _modLibraryService?.FindUnityModDirectory(game.InstallPath) ?? string.Empty
+                    : _modLibraryService?.FindPakDirectory(game.InstallPath) ?? string.Empty;
             _pendingModArchivePaths.Clear();
             ModPreviewItems.Clear();
             OnPropertyChanged(nameof(HasModPreviewItems));
@@ -1303,7 +2519,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private async Task OpenModLibraryAsync(GameCardViewModel game)
     {
         ArgumentNullException.ThrowIfNull(game);
-        if (!game.IsUnrealEngine && !game.IsGodotEngine)
+        if (!game.IsUnrealEngine && !game.IsGodotEngine && !game.IsUnityEngine)
             return;
 
         SelectedGame = game;
@@ -1313,7 +2529,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         if (_modRepository is not null)
         {
             var mods = await _modRepository.GetByGameAsync(game.Id);
-            foreach (var mod in mods)
+            foreach (var mod in mods.Where(mod => !IsManagedLoaderMod(mod)))
             {
                 var normalized = mod.Status == "BŁĄD"
                     && !string.IsNullOrWhiteSpace(mod.ArchivePath)
@@ -1402,47 +2618,61 @@ public sealed partial class MainWindowViewModel : ObservableObject
         var modCard = SelectedModCard;
         try
         {
-            if (modCard.Status == "AKTYWNY" && _modLibraryService is not null)
+            var game = await ResolveGameForModAsync(modCard.Model.GameId);
+            if (!TryBeginGameOperation(game.Id, out var operation))
             {
-                var disable = await _modLibraryService.DisableAsync(modCard.Model);
-                if (disable.Status == "OSTRZEŻENIE")
-                {
-                    modCard.ErrorMessage = disable.ErrorMessage;
-                    modCard.Update(modCard.Model with
-                    {
-                        Status = "OSTRZEŻENIE",
-                        ErrorMessage = disable.ErrorMessage
-                    });
-                    await _modRepository.UpsertAsync(modCard.Model);
-                    return;
-                }
+                AddModOperationNotification(
+                    "Operacja wstrzymana",
+                    game,
+                    modCard.Model,
+                    "Inna operacja dla tej gry jest już w toku.",
+                    []);
+                return;
+            }
+            using var operationLease = operation;
+            var dependents = await GetActiveDependentsAsync(game, modCard.Model, CancellationToken.None);
+            if (dependents.Count > 0)
+            {
+                OpenDependentOperationConfirmation(
+                    modCard,
+                    DependentModOperation.Delete,
+                    dependents);
+                AddModOperationNotification(
+                    "Wykryto próbę usunięcia wymaganej zależności",
+                    game,
+                    modCard.Model,
+                    "Aktywne mody wymagają tego moda. Oczekiwanie na potwierdzenie wspólnego wyłączenia.",
+                    dependents.Select(item => item.Mod.Name));
+                return;
             }
 
-            await _modRepository.DeleteAsync(modCard.Id);
-            if (_modWarehouse is not null && SelectedGame is not null)
-                _modWarehouse.DeleteMod(SelectedGame.Model, modCard.Model);
-            _allModCards.Remove(modCard);
-            ModLibraryItems.Remove(modCard);
-            if (SelectedGame is not null && _modShieldResults is not null)
-                _ = RefreshModScanAsync(SelectedGame.Id);
-            SelectedModCard = null;
-            ChangeUiState(() => CurrentModal = RelayModal.None);
+            await ExecuteDependentModOperationAsync(
+                game,
+                modCard,
+                DependentModOperation.Delete,
+                []);
         }
         catch (Exception exception)
         {
-            modCard.ErrorMessage = exception.Message;
-            modCard.Update(modCard.Model with
-            {
-                Status = "BŁĄD",
-                ErrorMessage = exception.Message
-            });
-            await _modRepository.UpsertAsync(modCard.Model);
+            await _logger.WriteAsync("ERROR", $"Delete mod operation failed for {modCard.Id}: {exception}");
+            AddModOperationNotification(
+                "Nie udało się usunąć moda",
+                SelectedGame?.Model,
+                modCard.Model,
+                exception.Message,
+                []);
         }
     }
 
     [RelayCommand]
     private async Task ConfirmSelectedModActionAsync()
     {
+        if (_pendingDependentModOperation != DependentModOperation.None)
+        {
+            await ConfirmDependentModOperationAsync();
+            return;
+        }
+
         if (IsRestartModConfirmation)
             await RestartSelectedModAsync();
         else
@@ -1452,54 +2682,55 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [RelayCommand]
     private async Task RestartSelectedModAsync()
     {
-        if (SelectedModCard is null || SelectedGame is null
-            || _modLibraryService is null || _modRepository is null)
-        {
+        if (SelectedModCard is null || _modRepository is null)
             return;
-        }
+
         var modCard = SelectedModCard;
         try
         {
-            if (modCard.Status == "AKTYWNY")
+            var game = await ResolveGameForModAsync(modCard.Model.GameId);
+            if (!TryBeginGameOperation(game.Id, out var operation))
             {
-                var disable = await _modLibraryService.DisableAsync(modCard.Model);
-                if (disable.Status == "OSTRZEŻENIE")
-                {
-                    modCard.ErrorMessage = disable.ErrorMessage;
-                    modCard.Update(modCard.Model with
-                    {
-                        Status = "OSTRZEŻENIE",
-                        ErrorMessage = disable.ErrorMessage
-                    });
-                    await _modRepository.UpsertAsync(modCard.Model);
-                    CurrentModal = RelayModal.None;
-                    return;
-                }
+                AddModOperationNotification(
+                    "Operacja wstrzymana",
+                    game,
+                    modCard.Model,
+                    "Inna operacja dla tej gry jest już w toku.",
+                    []);
+                return;
+            }
+            using var operationLease = operation;
+            var dependents = await GetActiveDependentsAsync(game, modCard.Model, CancellationToken.None);
+            if (dependents.Count > 0)
+            {
+                OpenDependentOperationConfirmation(
+                    modCard,
+                    DependentModOperation.Restart,
+                    dependents);
+                AddModOperationNotification(
+                    "Wykryto próbę wyłączenia wymaganej zależności",
+                    game,
+                    modCard.Model,
+                    "Restart moda wymaga wyłączenia aktywnych modów zależnych.",
+                    dependents.Select(item => item.Mod.Name));
+                return;
             }
 
-            var reset = modCard.Model with
-            {
-                Status = "NIEZAINSTALOWANY",
-                CopiedFilesJson = null,
-                BackupFilesJson = null,
-                DeploymentFilesJson = null,
-                DeploymentMethod = "Nieznana",
-                ErrorMessage = null
-            };
-            await _modRepository.UpsertAsync(reset);
-            modCard.Update(reset);
-            SelectedModCard = null;
-            CurrentModal = RelayModal.None;
+            await ExecuteDependentModOperationAsync(
+                game,
+                modCard,
+                DependentModOperation.Restart,
+                []);
         }
         catch (Exception exception)
         {
-            modCard.ErrorMessage = exception.Message;
-            modCard.Update(modCard.Model with
-            {
-                Status = "BŁĄD",
-                ErrorMessage = exception.Message
-            });
-            await _modRepository.UpsertAsync(modCard.Model);
+            await _logger.WriteAsync("ERROR", $"Restart mod operation failed for {modCard.Id}: {exception}");
+            AddModOperationNotification(
+                "Nie udało się zrestartować moda",
+                SelectedGame?.Model,
+                modCard.Model,
+                exception.Message,
+                []);
         }
     }
 
@@ -1515,6 +2746,15 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private void CloseModalCore()
     {
         CurrentModal = RelayModal.None;
+        _pendingDependentModOperation = DependentModOperation.None;
+        _pendingDependentModIds = [];
+        IsDependencyOperationConfirmation = false;
+        DependentModsText = string.Empty;
+        DependentActionButtonText = "Potwierdź";
+        DependentOperationTitle = "Potwierdź operację";
+        DependentOperationMessage = string.Empty;
+        OnPropertyChanged(nameof(IsDisableModConfirmationOpen));
+        OnPropertyChanged(nameof(HasDependentMods));
         IsPlatformDropdownOpen = false;
         IsDropTargetActive = false;
         foreach (var modCard in ModLibraryItems)
@@ -1525,6 +2765,766 @@ public sealed partial class MainWindowViewModel : ObservableObject
             modCard.FocusOpacity = 1;
         }
         IsModOptionsOpen = false;
+    }
+
+    private sealed record ActiveDependentMod(Mod Mod, int Depth);
+    private sealed record ModRollbackState(Mod Original, bool WasActive, bool WithdrawalSucceeded);
+    private sealed class CallbackProgress<T>(Action<T> callback) : IProgress<T>
+    {
+        public void Report(T value) => callback(value);
+    }
+
+    private async Task<Game> ResolveGameForModAsync(Guid gameId)
+    {
+        if (SelectedGame?.Id == gameId)
+            return SelectedGame.Model;
+
+        var game = (await _gameRepository.GetAllAsync())
+            .FirstOrDefault(candidate => candidate.Id == gameId);
+        return game ?? throw new InvalidOperationException(
+            $"Nie znaleziono gry {gameId:D}, do której należy mod.");
+    }
+
+    private async Task<IReadOnlyList<ActiveDependentMod>> GetActiveDependentsAsync(
+        Game game,
+        Mod mod,
+        CancellationToken cancellationToken)
+    {
+        if (_modDependencyGraphService is null
+            || _modRepository is null
+            || _modLibraryService is null)
+            throw new InvalidOperationException(
+                "Nie można potwierdzić zależnych modów: usługa grafu, analizy lub repozytorium jest niedostępna.");
+
+        var gameMods = await _modRepository.GetByGameAsync(game.Id, cancellationToken);
+        var staleIdentityModIds = await RefreshModIdentitiesAsync(game, gameMods, cancellationToken);
+        gameMods = await _modRepository.GetByGameAsync(game.Id, cancellationToken);
+        var staleActiveMods = gameMods
+            .Where(candidate => staleIdentityModIds.Contains(candidate.Id)
+                && candidate.Status.Equals("AKTYWNY", StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+        if (staleActiveMods.Length > 0)
+        {
+            AddModOperationNotification(
+                "Niepewne wymagania modów",
+                game,
+                mod,
+                "Nie udało się odświeżyć tożsamości części aktywnych modów; operacja uwzględnia wyłącznie potwierdzone zależności.",
+                staleActiveMods.Select(candidate => candidate.Name));
+        }
+
+        var traversal = await _modDependencyGraphService.GetDependentsAsync(
+            game.Id,
+            mod.Id,
+            includeIndirect: true,
+            includeOptional: false,
+            cancellationToken);
+        var modsById = gameMods.ToDictionary(candidate => candidate.Id);
+        return traversal.Nodes
+            .Where(item => item.Node.RelayModId.HasValue
+                && item.Node.RelayModId.Value != mod.Id
+                && modsById.TryGetValue(item.Node.RelayModId.Value, out var dependent)
+                && dependent.Status.Equals("AKTYWNY", StringComparison.OrdinalIgnoreCase))
+            .Select(item => new ActiveDependentMod(
+                modsById[item.Node.RelayModId!.Value],
+                item.Depth))
+            .DistinctBy(item => item.Mod.Id)
+            .OrderByDescending(item => item.Depth)
+            .ThenBy(item => item.Mod.Name, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+    }
+
+    private void OpenDependentOperationConfirmation(
+        ModCardViewModel modCard,
+        DependentModOperation operation,
+        IReadOnlyList<ActiveDependentMod> dependents)
+    {
+        SelectedModCard = modCard;
+        IsRestartModConfirmation = false;
+        _pendingDependentModOperation = operation;
+        _pendingDependentModIds = dependents.Select(item => item.Mod.Id).ToArray();
+        IsDependencyOperationConfirmation = true;
+        DependentModsText = string.Join(
+            Environment.NewLine,
+            dependents.Select(item => $"- {item.Mod.Name} (poziom {item.Depth})"));
+        DependentOperationTitle = operation switch
+        {
+            DependentModOperation.Disable => "Wyłączyć wymagany mod?",
+            DependentModOperation.Delete => "Usunąć wymagany mod?",
+            DependentModOperation.Restart => "Zrestartować wymagany mod?",
+            _ => "Potwierdź operację"
+        };
+        DependentOperationMessage = operation switch
+        {
+            DependentModOperation.Delete =>
+                "Aktywne mody wymagają wybranego moda. Zostaną wyłączone, ale nie zostaną usunięte.",
+            DependentModOperation.Restart =>
+                "Aktywne mody wymagają wybranego moda. Zostaną wyłączone przed restartem.",
+            _ =>
+                "Aktywne mody wymagają wybranego moda. Zostaną wyłączone razem z nim."
+        };
+        DependentActionButtonText = operation == DependentModOperation.Delete
+            ? "USUŃ I WYŁĄCZ ZALEŻNE"
+            : "WYŁĄCZ WSZYSTKIE ZALEŻNE";
+        CurrentModal = RelayModal.ConfirmDependentModOperation;
+    }
+
+    private async Task ConfirmDependentModOperationAsync()
+    {
+        if (SelectedModCard is null
+            || _pendingDependentModOperation == DependentModOperation.None)
+            return;
+
+        var target = SelectedModCard;
+        var dependentOperation = _pendingDependentModOperation;
+        try
+        {
+            var game = await ResolveGameForModAsync(target.Model.GameId);
+            if (!TryBeginGameOperation(game.Id, out var confirmationLease))
+            {
+                AddModOperationNotification(
+                    "Operacja wstrzymana",
+                    game,
+                    target.Model,
+                    "Inna operacja dla tej gry jest już w toku.",
+                    []);
+                return;
+            }
+            using var confirmedOperationLease = confirmationLease;
+            var dependents = await GetActiveDependentsAsync(game, target.Model, CancellationToken.None);
+            var confirmedIds = _pendingDependentModIds.ToHashSet();
+            if (dependents.Any(item => !confirmedIds.Contains(item.Mod.Id)))
+            {
+                OpenDependentOperationConfirmation(target, dependentOperation, dependents);
+                return;
+            }
+
+            await ExecuteDependentModOperationAsync(game, target, dependentOperation, dependents);
+        }
+        catch (Exception exception)
+        {
+            await _logger.WriteAsync("ERROR", $"Dependent mod confirmation failed: {exception}");
+            AddModOperationNotification(
+                "Nie udało się potwierdzić zależności",
+                SelectedGame?.Model,
+                target.Model,
+                exception.Message,
+                []);
+        }
+    }
+
+    private async Task ExecuteDependentModOperationAsync(
+        Game game,
+        ModCardViewModel target,
+        DependentModOperation operation,
+        IReadOnlyList<ActiveDependentMod> confirmedDependents)
+    {
+        if (_modLibraryService is null || _modRepository is null)
+            throw new InvalidOperationException("Usługi wdrażania lub repozytorium modów są niedostępne.");
+
+        var targetBefore = target.Model;
+        var activeDependents = await GetActiveDependentsAsync(game, targetBefore, CancellationToken.None);
+        var confirmedIds = confirmedDependents.Select(item => item.Mod.Id).ToHashSet();
+        if (activeDependents.Any(item => !confirmedIds.Contains(item.Mod.Id)))
+        {
+            OpenDependentOperationConfirmation(target, operation, activeDependents);
+            return;
+        }
+
+        var disabledMods = new List<ModRollbackState>();
+        ModWarehouseDeletion? stagedArchive = null;
+        var targetDeleted = false;
+        var targetReset = false;
+        var archiveCommitted = false;
+        if (operation == DependentModOperation.Disable)
+        {
+            EngineState = RelayEngineState.Working;
+            EngineProgress = 35;
+        }
+
+        try
+        {
+            foreach (var dependent in activeDependents)
+                await DisableAndPersistModAsync(game, dependent.Mod, disabledMods);
+
+            if (operation == DependentModOperation.Delete
+                || (operation == DependentModOperation.Disable
+                    ? targetBefore.Status.Equals("AKTYWNY", StringComparison.OrdinalIgnoreCase)
+                    : IsPotentiallyDeployed(targetBefore)))
+                await DisableAndPersistModAsync(game, targetBefore, disabledMods);
+
+            if (operation == DependentModOperation.Disable)
+            {
+                AddModOperationNotification(
+                    activeDependents.Count > 0
+                        ? "Wyłączono powiązane mody"
+                        : "Wyłączono mod",
+                    game,
+                    targetBefore,
+                    "Operacja została zakończona po sprawdzeniu wymaganych zależności.",
+                    activeDependents.Select(item => item.Mod.Name));
+            }
+            else if (operation == DependentModOperation.Restart)
+            {
+                var reset = target.Model with
+                {
+                    Status = "NIEZAINSTALOWANY",
+                    CopiedFilesJson = null,
+                    BackupFilesJson = null,
+                    DeploymentFilesJson = null,
+                    DeploymentMethod = "Nieznana",
+                    ErrorMessage = null
+                };
+                await _modRepository.UpsertAsync(reset);
+                targetReset = true;
+                UpdateModCard(reset);
+                AddModOperationNotification(
+                    activeDependents.Count > 0
+                        ? "Wyłączono powiązane mody"
+                        : "Zrestartowano mod",
+                    game,
+                    target.Model,
+                    "Mod został wyłączony i zresetowany do stanu NIEZAINSTALOWANY.",
+                    activeDependents.Select(item => item.Mod.Name));
+            }
+            else if (operation == DependentModOperation.Delete)
+            {
+                if (_modWarehouse is null)
+                    throw new InvalidOperationException("Magazyn modów jest niedostępny; usunięcie zostało wstrzymane.");
+
+                stagedArchive = _modWarehouse.StageDeleteMod(game, targetBefore);
+                if (!await _modRepository.DeleteAsync(target.Id))
+                    throw new InvalidOperationException("Wpis moda zniknął z repozytorium przed usunięciem.");
+                targetDeleted = true;
+                if (stagedArchive is not null)
+                {
+                    _modWarehouse.CommitStagedModDeletion(stagedArchive);
+                    archiveCommitted = true;
+                }
+
+                _allModCards.RemoveAll(item => item.Id == target.Id);
+                ModLibraryItems.Remove(target);
+                if (_modShieldResults is not null)
+                    _ = RefreshModScanAsync(game.Id);
+                AddModOperationNotification(
+                    activeDependents.Count > 0
+                        ? "Usunięto mod i wyłączono zależne"
+                        : "Usunięto mod",
+                    game,
+                    targetBefore,
+                    "Usunięto wyłącznie wybrany mod; zależne mody zostały jedynie wyłączone.",
+                    activeDependents.Select(item => item.Mod.Name));
+            }
+
+            SelectedModCard = null;
+            CloseModalCore();
+            if (operation == DependentModOperation.Disable)
+                await CompleteEngineOperationAsync();
+            await RefreshDependencyResultsAfterOperationAsync(game);
+        }
+        catch (Exception exception)
+        {
+            if (operation == DependentModOperation.Disable)
+                ResetEngineAfterFailure();
+            var rollbackErrors = new List<string>();
+            if (targetDeleted)
+            {
+                try
+                {
+                    await _modRepository.UpsertAsync(targetBefore);
+                }
+                catch (Exception restoreRecordException)
+                {
+                    rollbackErrors.Add($"Nie przywrócono wpisu moda: {restoreRecordException.Message}");
+                }
+            }
+            else if (targetReset)
+            {
+                try
+                {
+                    await _modRepository.UpsertAsync(targetBefore);
+                    UpdateModCard(targetBefore);
+                }
+                catch (Exception restoreRecordException)
+                {
+                    rollbackErrors.Add($"Nie przywrócono wpisu moda: {restoreRecordException.Message}");
+                }
+            }
+
+            if (stagedArchive is not null && !archiveCommitted)
+            {
+                try
+                {
+                    _modWarehouse!.RestoreStagedModDeletion(stagedArchive);
+                }
+                catch (Exception restoreArchiveException)
+                {
+                    rollbackErrors.Add($"Nie przywrócono archiwum: {restoreArchiveException.Message}");
+                }
+            }
+
+            foreach (var rollbackState in disabledMods.AsEnumerable().Reverse())
+            {
+                var mod = rollbackState.Original;
+                if (!rollbackState.WasActive)
+                {
+                    if (rollbackState.WithdrawalSucceeded
+                        && (mod.Status.Equals("WYŁĄCZONY", StringComparison.OrdinalIgnoreCase)
+                            || mod.Status.Equals("NIEZAINSTALOWANY", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        try
+                        {
+                            await _modRepository.UpsertAsync(mod);
+                            UpdateModCard(mod);
+                        }
+                        catch (Exception restoreException)
+                        {
+                            rollbackErrors.Add($"{mod.Name}: {restoreException.Message}");
+                        }
+                    }
+                    else
+                    {
+                        rollbackErrors.Add(
+                            $"{mod.Name}: poprzedni stan nie był aktywny i nie można bezpiecznie potwierdzić jego odtworzenia.");
+                    }
+                    continue;
+                }
+
+                try
+                {
+                    var restored = await _modLibraryService.InstallAsync(
+                        mod,
+                        game.InstallPath,
+                        IsManagedLoaderMod(mod) ? null : ModTargetPath,
+                        CancellationToken.None);
+                    if (!restored.Status.Equals("AKTYWNY", StringComparison.OrdinalIgnoreCase))
+                    {
+                        rollbackErrors.Add(
+                            $"{mod.Name}: {restored.ErrorMessage ?? "nie udało się przywrócić aktywnego wdrożenia."}");
+                        continue;
+                    }
+
+                    var restoredMod = mod with
+                    {
+                        Status = restored.Status,
+                        CopiedFilesJson = JsonSerializer.Serialize(restored.CopiedFiles),
+                        BackupFilesJson = JsonSerializer.Serialize(restored.BackupFiles),
+                        DeploymentFilesJson = JsonSerializer.Serialize(restored.DeploymentFiles),
+                        DeploymentMethod = restored.DeploymentMethod,
+                        ErrorMessage = restored.ErrorMessage
+                    };
+                    await _modRepository.UpsertAsync(restoredMod);
+                    UpdateModCard(restoredMod);
+                }
+                catch (Exception restoreException)
+                {
+                    rollbackErrors.Add($"{mod.Name}: {restoreException.Message}");
+                }
+            }
+
+            var rollbackDescription = rollbackErrors.Count == 0
+                ? "Poprzedni stan wdrożeń został przywrócony."
+                : "Rollback nie został w pełni potwierdzony: " + string.Join("; ", rollbackErrors);
+            await _logger.WriteAsync(
+                "ERROR",
+                $"Dependency-protected operation failed for {target.Id}; rollback errors: {string.Join("; ", rollbackErrors)}. {exception}");
+            AddModOperationNotification(
+                "Cofnięto operację z powodu błędu",
+                game,
+                targetBefore,
+                $"{exception.Message} {rollbackDescription}",
+                disabledMods.Select(state => state.Original.Name));
+            CurrentModal = RelayModal.None;
+            SelectedModCard = null;
+            _pendingDependentModOperation = DependentModOperation.None;
+            _pendingDependentModIds = [];
+            IsDependencyOperationConfirmation = false;
+            DependentModsText = string.Empty;
+            DependentActionButtonText = "Potwierdź";
+            OnPropertyChanged(nameof(IsDisableModConfirmationOpen));
+            await RefreshDependencyResultsAfterOperationAsync(game);
+        }
+    }
+
+    private async Task DisableAndPersistModAsync(
+        Game game,
+        Mod mod,
+        IList<ModRollbackState> disabledMods)
+    {
+        disabledMods.Add(new ModRollbackState(
+            mod,
+            mod.Status.Equals("AKTYWNY", StringComparison.OrdinalIgnoreCase),
+            WithdrawalSucceeded: false));
+        var result = await _modLibraryService!.DisableAsync(mod, CancellationToken.None);
+        if (!result.Status.Equals("WYŁĄCZONY", StringComparison.OrdinalIgnoreCase))
+        {
+            var warning = mod with
+            {
+                Status = result.Status,
+                CopiedFilesJson = JsonSerializer.Serialize(result.CopiedFiles),
+                BackupFilesJson = JsonSerializer.Serialize(result.BackupFiles),
+                DeploymentFilesJson = JsonSerializer.Serialize(result.DeploymentFiles),
+                DeploymentMethod = result.DeploymentMethod,
+                ErrorMessage = result.ErrorMessage
+            };
+            await _modRepository!.UpsertAsync(warning);
+            UpdateModCard(warning);
+            throw new InvalidOperationException(
+                $"{mod.Name}: {result.ErrorMessage ?? $"wyłączenie zakończyło się statusem {result.Status}."}");
+        }
+
+        disabledMods[^1] = disabledMods[^1] with { WithdrawalSucceeded = true };
+        var disabled = mod with
+        {
+            Status = result.Status,
+            CopiedFilesJson = JsonSerializer.Serialize(result.CopiedFiles),
+            BackupFilesJson = JsonSerializer.Serialize(result.BackupFiles),
+            DeploymentFilesJson = JsonSerializer.Serialize(result.DeploymentFiles),
+            DeploymentMethod = result.DeploymentMethod,
+            ErrorMessage = result.ErrorMessage
+        };
+        await _modRepository!.UpsertAsync(disabled);
+        UpdateModCard(disabled);
+    }
+
+    private void UpdateModCard(Mod mod)
+    {
+        var card = _allModCards.FirstOrDefault(item => item.Id == mod.Id)
+            ?? ModLibraryItems.FirstOrDefault(item => item.Id == mod.Id);
+        card?.Update(mod);
+        if (SelectedModCard?.Id == mod.Id)
+            SelectedModCard.Update(mod);
+    }
+
+    private static bool IsPotentiallyDeployed(Mod mod) =>
+        !mod.Status.Equals("NIEZAINSTALOWANY", StringComparison.OrdinalIgnoreCase)
+        && !mod.Status.Equals("WYŁĄCZONY", StringComparison.OrdinalIgnoreCase);
+
+    private void AddModOperationNotification(
+        string title,
+        Game? game,
+        Mod mod,
+        string reason,
+        IEnumerable<string> affectedMods)
+    {
+        var affected = affectedMods.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        var list = affected.Length == 0 ? "Brak." : string.Join(", ", affected);
+        var message = $"Gra: {game?.Name ?? "Nieznana"}\n"
+            + $"Mod: {mod.Name}\n"
+            + $"Przyczyna: {reason}\n"
+            + $"Podjęte czynności: {title}\n"
+            + $"Mody objęte operacją: {list}";
+        var existing = Notifications.FirstOrDefault(notification =>
+            notification.Dependency is null
+            && !notification.IsVirusNotification
+            && notification.Title == title
+            && notification.ModName == mod.Name
+            && notification.Message == message);
+        if (existing is not null)
+        {
+            LatestNotification = existing;
+            return;
+        }
+
+        var notification = new RelayNotification(
+            title,
+            message,
+            DateTimeOffset.UtcNow,
+            mod.Name);
+        Notifications.Insert(0, notification);
+        LatestNotification = notification;
+    }
+
+    private bool TryBeginGameOperation(Guid gameId, out IDisposable? operation)
+    {
+        if (_gameOperations is null)
+        {
+            operation = null;
+            return true;
+        }
+
+        return _gameOperations.TryBeginOperation(gameId, out operation);
+    }
+
+    private async Task RefreshDependencyResultsAfterOperationAsync(Game game)
+    {
+        if (_modRepository is null
+            || _modLibraryService is null
+            || _modDependencyCheckService is null)
+        {
+            const string reason =
+                "Repozytorium modów, analiza tożsamości lub Dependency CHECK są niedostępne.";
+            await _logger.WriteAsync(
+                "ERROR",
+                $"Post-operation synchronization skipped for game {game.Id}: {reason}");
+            AddModOperationNotification(
+                "Nie udało się zsynchronizować mechanizmów",
+                game,
+                new Mod { GameId = game.Id, Name = "Wyniki mechanizmów" },
+                reason,
+                []);
+            return;
+        }
+
+        try
+        {
+            if (_safeScan is not null && await _safeScan.HasPendingRecoveryAsync(game.Id))
+            {
+                const string reason =
+                    "CHECK i aktualizacja zależności wstrzymane do czasu wyjaśnienia odzyskiwania Safe Scan.";
+                await _logger.WriteAsync(
+                    "WARN",
+                    $"Post-operation synchronization deferred for game {game.Id}: {reason}");
+                AddModOperationNotification(
+                    "Weryfikacja mechanizmów wstrzymana",
+                    game,
+                    new Mod { GameId = game.Id, Name = "Wyniki zależności" },
+                    reason,
+                    []);
+                return;
+            }
+
+            var mods = await _modRepository.GetByGameAsync(game.Id);
+            var staleIdentityModIds = await RefreshModIdentitiesAsync(game, mods, CancellationToken.None);
+            mods = await _modRepository.GetByGameAsync(game.Id);
+            var deployment = await _modLibraryService.VerifyDeploymentStateAsync(
+                game,
+                mods,
+                CancellationToken.None);
+            var records = await _modDependencyCheckService.CheckAsync(
+                game,
+                mods,
+                deployment,
+                staleIdentityModIds,
+                CancellationToken.None);
+            await PublishDependencyCheckNotificationsAsync(
+                game,
+                mods,
+                records,
+                CancellationToken.None);
+            await RefreshModCompatibilityAsync(
+                game,
+                mods,
+                records,
+                staleIdentityModIds,
+                CancellationToken.None);
+        }
+        catch (Exception exception)
+        {
+            await _logger.WriteAsync("ERROR", $"Post-operation dependency CHECK failed for game {game.Id}: {exception}");
+            AddModOperationNotification(
+                "Nie udało się odświeżyć CHECK",
+                game,
+                new Mod
+                {
+                    GameId = game.Id,
+                    Name = "Wyniki zależności"
+                },
+                exception.Message,
+                []);
+        }
+    }
+
+    private async Task RefreshModCompatibilityAsync(
+        Game game,
+        IReadOnlyList<Mod> mods,
+        IReadOnlyList<ModDependencyCheckRecord>? dependencyChecks,
+        IReadOnlySet<Guid>? staleIdentityModIds,
+        CancellationToken cancellationToken)
+    {
+        if (_modCompatibilityService is null)
+        {
+            FailCompatibilityVerification(game.Id, "Usługa kompatybilności niedostępna");
+            return;
+        }
+
+        var loadOrder = _modLoadOrderService is null
+            ? null
+            : await _modLoadOrderService.GetAsync(game.Id, cancellationToken);
+        var record = await _modCompatibilityService.RefreshAsync(
+            game,
+            mods,
+            dependencyChecks,
+            loadOrder,
+            staleIdentityModIds,
+            cancellationToken);
+        ApplyCompatibilityRecord(game.Id, record, flashNewIssue: true);
+    }
+
+    private async Task RefreshModCompatibilityFromStoredChecksAsync(
+        Game game,
+        CancellationToken cancellationToken)
+    {
+        if (_modCompatibilityService is null || _modRepository is null)
+            return;
+
+        var mods = await _modRepository.GetByGameAsync(game.Id, cancellationToken);
+        var checks = _modDependencyCheckService is null
+            ? []
+            : await _modDependencyCheckService.GetResultsAsync(game.Id, cancellationToken);
+        await RefreshModCompatibilityAsync(
+            game,
+            mods,
+            checks,
+            staleIdentityModIds: null,
+            cancellationToken);
+    }
+
+    private async Task LoadSavedCompatibilityRecordsAsync(
+        IReadOnlyList<Game> games,
+        CancellationToken cancellationToken)
+    {
+        if (_modCompatibilityService is null || _modRepository is null)
+            return;
+
+        foreach (var game in games)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                var mods = await _modRepository.GetByGameAsync(game.Id, cancellationToken);
+                var record = await _modCompatibilityService.GetCurrentAsync(game, mods, cancellationToken);
+                if (record is null)
+                    _compatibilityRecords.TryRemove(game.Id, out _);
+                else
+                    _compatibilityRecords[game.Id] = record;
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException)
+            {
+                await _logger.WriteAsync(
+                    "ERROR",
+                    $"Unable to restore compatibility result for game {game.Id}: {exception}",
+                    cancellationToken);
+            }
+        }
+    }
+
+    private async Task LoadSelectedCompatibilityAsync(
+        GameCardViewModel? selectedGame,
+        CancellationToken cancellationToken = default,
+        bool flashNewIssue = false)
+    {
+        if (selectedGame is null)
+        {
+            SetCompatibilityDisplay(null);
+            return;
+        }
+
+        if (_compatibilityRecords.TryGetValue(selectedGame.Id, out var cached)
+            && SelectedGame?.Id == selectedGame.Id)
+        {
+            SetCompatibilityDisplay(cached);
+        }
+
+        if (_modCompatibilityService is null || _modRepository is null)
+            return;
+
+        try
+        {
+            var mods = await _modRepository.GetByGameAsync(selectedGame.Id, cancellationToken);
+            var record = await _modCompatibilityService.GetCurrentAsync(
+                selectedGame.Model,
+                mods,
+                cancellationToken);
+            await RunOnUiThreadAsync(() =>
+            {
+                if (SelectedGame?.Id == selectedGame.Id)
+                    ApplyCompatibilityRecord(selectedGame.Id, record, flashNewIssue);
+                else if (record is not null)
+                    _compatibilityRecords[selectedGame.Id] = record;
+            });
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception exception)
+        {
+            await _logger.WriteAsync(
+                "ERROR",
+                $"Unable to load compatibility result for game {selectedGame.Id}: {exception}",
+                cancellationToken);
+            await RunOnUiThreadAsync(() =>
+            {
+                if (SelectedGame?.Id == selectedGame.Id)
+                    SetCompatibilityDisplay(null, "Błąd odczytu wyników");
+            });
+        }
+    }
+
+    private void ApplyCompatibilityRecord(
+        Guid gameId,
+        ModCompatibilityRecord? record,
+        bool flashNewIssue)
+    {
+        _compatibilityRecords.TryGetValue(gameId, out var previous);
+        if (record is null)
+            _compatibilityRecords.TryRemove(gameId, out _);
+        else
+            _compatibilityRecords[gameId] = record;
+
+        if (SelectedGame?.Id == gameId)
+            SetCompatibilityDisplay(record);
+        if (flashNewIssue
+            && SelectedGame?.Id == gameId
+            && record?.State == ModCompatibilityState.Incompatible
+            && !string.IsNullOrWhiteSpace(record.SevereIssueSignature)
+            && !string.Equals(
+                previous?.SevereIssueSignature,
+                record.SevereIssueSignature,
+                StringComparison.Ordinal))
+        {
+            _ = FlashCompatibilityRingAsync(gameId);
+        }
+    }
+
+    private void SetCompatibilityDisplay(
+        ModCompatibilityRecord? record,
+        string fallbackStatus = "BRAK DANYCH")
+    {
+        IsCompatibilityVerifying = false;
+        CompatibilityVerificationProgress = 0;
+        HasCompatibilityData = record?.Percent.HasValue == true;
+        ModCompatibilityPercent = record?.Percent ?? 0;
+        ModCompatibilityColorHex = record?.ColorHex ?? "#4D5A66";
+        ModCompatibilityStatus = record?.Status ?? fallbackStatus;
+    }
+
+    private async Task FlashCompatibilityRingAsync(Guid gameId)
+    {
+        var version = Interlocked.Increment(ref _compatibilityPulseVersion);
+        for (var pulse = 0; pulse < 3; pulse++)
+        {
+            if (version != Volatile.Read(ref _compatibilityPulseVersion))
+                return;
+            await RunOnUiThreadAsync(() =>
+            {
+                if (SelectedGame?.Id == gameId)
+                    IsCompatibilitySeverePulse = true;
+            });
+            await Task.Delay(TimeSpan.FromMilliseconds(180));
+            await RunOnUiThreadAsync(() =>
+            {
+                if (SelectedGame?.Id == gameId)
+                    IsCompatibilitySeverePulse = false;
+            });
+            await Task.Delay(TimeSpan.FromMilliseconds(140));
+        }
+    }
+
+    private void BeginCompatibilityVerification(Guid gameId)
+    {
+        if (SelectedGame?.Id != gameId)
+            return;
+        CompatibilityVerificationProgress = 0;
+        IsCompatibilityVerifying = true;
+    }
+
+    private void FailCompatibilityVerification(Guid gameId, string status)
+    {
+        if (SelectedGame?.Id != gameId)
+            return;
+        SetCompatibilityDisplay(null, status);
     }
 
     [RelayCommand]
@@ -1825,6 +3825,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 EngineStatus = engineDetection?.Status ?? "NK",
                 AddedAt = editingId is null ? DateTimeOffset.UtcNow : SelectedGame?.Model.AddedAt ?? DateTimeOffset.UtcNow
             };
+            if (_gameBackups is not null)
+                await _gameBackups.EnsureGameFolderAsync(game);
             await _gameRepository.UpsertAsync(game);
             _modWarehouse?.EnsureGameFolder(game);
             var card = Games.FirstOrDefault(item => item.Id == game.Id);
@@ -1837,6 +3839,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             {
                 card.Update(game);
             }
+            _ = LoadGameIconAsync(card, _bannerCancellationToken);
             _ = LoadGameBannerAsync(card, _bannerCancellationToken);
 
             await _logger.WriteAsync("INFO", $"Saved game {game.Name} to the Relay library.");
@@ -2102,7 +4105,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
             scan?.TargetName ?? "",
             scan?.Sha256 ?? "",
             scan?.ThreatCount ?? 0,
-            scan?.WasQuarantined == true);
+            scan?.WasQuarantined == true,
+            IsVirusNotification: true);
         await RunOnUiThreadAsync(() =>
         {
             EngineProgress = 100;
@@ -2114,7 +4118,62 @@ public sealed partial class MainWindowViewModel : ObservableObject
             Notifications.Insert(0, notification);
             OnPropertyChanged(nameof(EngineTitle));
             OnPropertyChanged(nameof(EngineDescription));
-            OnPropertyChanged(nameof(HasNotifications));
+        });
+
+        for (var flash = 0; _isAvaloniaUiAvailable && flash < 3; flash++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            await RunOnUiThreadAsync(() => IsFinishFlashVisible = true);
+            await Task.Delay(220, cancellationToken);
+            await RunOnUiThreadAsync(() => IsFinishFlashVisible = false);
+            await Task.Delay(180, cancellationToken);
+        }
+
+        await RunOnUiThreadAsync(() =>
+        {
+            IsFinishFlashVisible = true;
+            EngineState = RelayEngineState.Error;
+            OnPropertyChanged(nameof(EngineHaloOpacity));
+            OnPropertyChanged(nameof(EngineHaloFillOpacity));
+        });
+    }
+
+    private async Task ShowInstallationFailureAsync(
+        string modName,
+        string message,
+        bool? rollbackCompleted,
+        CancellationToken cancellationToken)
+    {
+        var rollbackStatus = rollbackCompleted switch
+        {
+            true => "Rollback zakończony; poprzedni stan plików przywrócono.",
+            false => "Rollback zablokowany lub nieukończony; pliki wymagają ręcznej kontroli.",
+            _ => "Nie potwierdzono rollbacku; sprawdź stan gry i plików."
+        };
+        var notification = new RelayNotification(
+            "BŁĄD INSTALACJI",
+            message,
+            DateTimeOffset.Now,
+            string.IsNullOrWhiteSpace(modName) ? "Nieznany mod" : modName,
+            "Instalacja moda",
+            rollbackStatus,
+            message,
+            rollbackCompleted == true
+                ? "Zalecane: sprawdź stan moda i ponów instalację. Jeśli problem wróci, sprawdź dostęp do plików, "
+                    + "wolne miejsce oraz dziennik Relay."
+                : "Zalecane: zamknij grę, nie nadpisuj wskazanych plików, sprawdź ich zawartość i backupy, "
+                    + "a następnie ponów odzyskiwanie po usunięciu przyczyny.");
+        await RunOnUiThreadAsync(() =>
+        {
+            EngineProgress = 100;
+            CheckRevealProgress = 0;
+            _engineTitleOverride = "BŁĄD INSTALACJI";
+            _engineDescriptionOverride = message;
+            EngineState = RelayEngineState.Error;
+            LatestNotification = notification;
+            Notifications.Insert(0, notification);
+            OnPropertyChanged(nameof(EngineTitle));
+            OnPropertyChanged(nameof(EngineDescription));
         });
 
         for (var flash = 0; _isAvaloniaUiAvailable && flash < 3; flash++)
@@ -2517,8 +4576,25 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
 
         OnPropertyChanged(nameof(IsEditingGame));
+        OnPropertyChanged(nameof(IsDeleteModConfirmationOpen));
+        OnPropertyChanged(nameof(IsDisableModConfirmationOpen));
         OnPropertyChanged(nameof(GameModalTitle));
         OnPropertyChanged(nameof(GameSaveButtonText));
+    }
+
+    partial void OnDependentModsTextChanged(string value) =>
+        OnPropertyChanged(nameof(HasDependentMods));
+
+    partial void OnIsRestartModConfirmationChanged(bool value)
+    {
+        OnPropertyChanged(nameof(IsRestartConfirmationDescriptionVisible));
+        OnPropertyChanged(nameof(IsDeleteConfirmationDescriptionVisible));
+    }
+
+    partial void OnIsDependencyOperationConfirmationChanged(bool value)
+    {
+        OnPropertyChanged(nameof(IsRestartConfirmationDescriptionVisible));
+        OnPropertyChanged(nameof(IsDeleteConfirmationDescriptionVisible));
     }
 
     [RelayCommand]
@@ -2752,6 +4828,12 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
 
         var game = SelectedGame;
+        if (!TryBeginGameOperation(game.Id, out var operation))
+        {
+            DropPreviewMessage = "Inna operacja dla tej gry jest już w toku.";
+            return false;
+        }
+        using var operationLease = operation;
         try
         {
             DropPreviewMessage = "INSTALOWANIE";
@@ -2773,9 +4855,12 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 ArchiveSize = result.ArchiveSize,
                 Format = result.Format,
                 ModType = result.ModType,
-                Status = "NIEZAINSTALOWANY"
+                ErrorMessage = result.CompatibilityMessage,
+                Status = "NIEZAINSTALOWANY",
+                Identity = result.Identity
             };
             await _modRepository.UpsertAsync(mod);
+            await RefreshDependencyResultsAfterOperationAsync(game.Model);
             if (SelectedGame?.Id == game.Id)
             {
                 _allModCards.Add(new ModCardViewModel(mod));
@@ -2788,7 +4873,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
             ModPreviewItems.Clear();
             ModPreviewItems.Add(mod.Name);
             OnPropertyChanged(nameof(HasModPreviewItems));
-            DropPreviewMessage = $"{mod.Name} · {mod.Format} · {mod.ArchiveSize / 1024d / 1024d:0.0} MB";
+            DropPreviewMessage = $"{mod.Name} · {mod.Format} · {mod.ArchiveSize / 1024d / 1024d:0.0} MB"
+                + (string.IsNullOrWhiteSpace(result.CompatibilityMessage)
+                    ? string.Empty
+                    : Environment.NewLine + result.CompatibilityMessage);
             await CompleteEngineOperationAsync();
             return true;
         }
@@ -2824,7 +4912,33 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
 
         var game = SelectedGame;
-        if (IsGameProcessRunning(game.Model))
+        if (!TryBeginGameOperation(game.Id, out var operation))
+        {
+            VirusScanStatus = "Inna operacja dla tej gry jest już w toku";
+            _engineTitleOverride = "OPERACJA ZABLOKOWANA";
+            _engineDescriptionOverride = VirusScanStatus;
+            OnPropertyChanged(nameof(EngineTitle));
+            OnPropertyChanged(nameof(EngineDescription));
+            return;
+        }
+        using var operationLease = operation;
+        bool isGameRunning;
+        try
+        {
+            isGameRunning = await IsGameRunningAsync(game.Model, CancellationToken.None);
+        }
+        catch (Exception exception)
+        {
+            await _logger.WriteAsync("ERROR", $"Safe Scan game-state check failed: {exception}");
+            ResetEngineAfterFailure();
+            _engineTitleOverride = "SAFE SCAN";
+            _engineDescriptionOverride = exception.Message;
+            OnPropertyChanged(nameof(EngineTitle));
+            OnPropertyChanged(nameof(EngineDescription));
+            return;
+        }
+
+        if (isGameRunning)
         {
             ResetEngineAfterFailure();
             _engineTitleOverride = "OPERACJA ZABLOKOWANA";
@@ -2860,6 +4974,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 var card = _allModCards.FirstOrDefault(item => item.Id == updated.Id);
                 card?.Update(updated);
             }
+            await RefreshDependencyResultsAfterOperationAsync(game.Model);
 
             if (result.Threats > 0 || result.Errors > 0)
             {
@@ -2906,18 +5021,238 @@ public sealed partial class MainWindowViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private async Task ReverifyActiveModsAsync()
+    private async Task CheckActiveLoadOrderAsync()
     {
-        if (SelectedGame is null || _modLibraryService is null || _modRepository is null)
+        if (!CanCheckLoadOrder || SelectedGame is null || _modLoadOrderService is null)
             return;
 
-        var activeMods = _allModCards
-            .Where(card => card.Status == "AKTYWNY")
-            .Select(card => card.Model)
+        var game = SelectedGame.Model;
+        if (!TryBeginGameOperation(game.Id, out var operation))
+        {
+            ShowLoadOrderError("Inna operacja dla tej gry jest już w toku.");
+            return;
+        }
+
+        using var operationLease = operation;
+        IsLoadOrderCheckRunning = true;
+        try
+        {
+            if (_safeScan is not null && await _safeScan.HasPendingRecoveryAsync(game.Id))
+                throw new InvalidOperationException(
+                    "Najpierw wyjaśnij odzyskiwanie po Safe Scan; kolejność nie może zostać wiarygodnie sprawdzona.");
+
+            IReadOnlyList<Mod> mods = _modRepository is null
+                ? []
+                : await _modRepository.GetByGameAsync(game.Id, CancellationToken.None);
+            var stale = _modLibraryService is { } modLibrary
+                ? await Task.Run(() => mods.Where(mod => !modLibrary.IsIdentityCurrent(mod)).Select(mod => mod.Id).ToHashSet())
+                : null;
+            var record = await _modLoadOrderService.RefreshAsync(game, CancellationToken.None, stale);
+
+            Exception? notificationFailure = null;
+            if (_dependencyNotifications is not null && _modRepository is not null)
+            {
+                try
+                {
+                    await _dependencyNotifications.SynchronizeLoadOrderAsync(
+                        game,
+                        mods,
+                        CancellationToken.None);
+                    await ApplyDependencyNotificationsAsync(CancellationToken.None);
+                }
+                catch (Exception exception)
+                {
+                    notificationFailure = exception;
+                    await _logger.WriteAsync(
+                        "ERROR",
+                        $"Load-order notification refresh failed for game {game.Id}: {exception}");
+                }
+            }
+
+            Exception? compatibilityFailure = null;
+            try
+            {
+                await RefreshModCompatibilityFromStoredChecksAsync(game, CancellationToken.None);
+            }
+            catch (Exception exception)
+            {
+                compatibilityFailure = exception;
+                await _logger.WriteAsync(
+                    "ERROR",
+                    $"Load-order compatibility refresh failed for game {game.Id}: {exception}");
+            }
+
+            ShowLoadOrderResult(record, mods, notificationFailure, compatibilityFailure);
+        }
+        catch (Exception exception)
+        {
+            await _logger.WriteAsync(
+                "ERROR",
+                $"Manual load-order check failed for game {game.Id}: {exception}");
+            ShowLoadOrderError(exception.Message);
+        }
+        finally
+        {
+            IsLoadOrderCheckRunning = false;
+        }
+    }
+
+    private void ShowLoadOrderResult(
+        ModLoadOrderRecord record,
+        IReadOnlyList<Mod> mods,
+        Exception? notificationFailure,
+        Exception? compatibilityFailure)
+    {
+        var hasMismatch = record.Status is ModLoadOrderStatus.Invalid
+            or ModLoadOrderStatus.Cyclic
+            or ModLoadOrderStatus.Conflicting;
+        LoadOrderResultTitle = record.Status switch
+        {
+            _ when hasMismatch => "Wykryto niezgodność",
+            ModLoadOrderStatus.NotRequired => "Sortowanie niewymagane",
+            ModLoadOrderStatus.Undetermined => "Nie można potwierdzić kolejności",
+            ModLoadOrderStatus.Unsupported => "Nieobsługiwany loader",
+            _ => "Przewidywana kolejność ładowania"
+        };
+        LoadOrderResultLabel = hasMismatch
+            ? "Mody objęte wykrytymi wymaganiami:"
+            : record.Status switch
+            {
+                ModLoadOrderStatus.NotRequired => string.Empty,
+                ModLoadOrderStatus.Ordered => "Przewidywana kolejność aktywnych modów:",
+                _ => "Aktywne mody objęte wynikiem:"
+            };
+        LoadOrderResultMessage = record.Status switch
+        {
+            _ when hasMismatch => string.Join(Environment.NewLine, record.Issues
+                .Where(issue => issue.Kind != ModLoadOrderIssueKind.CannotDetermine)
+                .Select(issue => issue.Reason).Distinct()),
+            ModLoadOrderStatus.Undetermined =>
+                string.Join(Environment.NewLine, record.Issues.Select(issue => issue.Reason).Distinct()),
+            ModLoadOrderStatus.NotRequired => record.PredictedModIds.Count == 0
+                ? "Brak aktywnych modów."
+                : "Jeden aktywny mod nie wymaga ustalania kolejności.",
+            ModLoadOrderStatus.Unsupported =>
+                "Relay nie obsługuje reguł kolejności używanego loadera.",
+            _ =>
+                "Nie wykryto sprzecznych deklaracji. Relay pokazuje prognozę na podstawie dostępnych danych; rzeczywisty porządek loadera nie jest odczytywany."
+        };
+        if (notificationFailure is not null)
+        {
+            LoadOrderResultMessage += Environment.NewLine
+                + $"Nie udało się odświeżyć powiadomień: {notificationFailure.Message}";
+        }
+        if (compatibilityFailure is not null)
+        {
+            LoadOrderResultMessage += Environment.NewLine
+                + $"Nie udało się odświeżyć zgodności modów: {compatibilityFailure.Message}";
+        }
+
+        LoadOrderModalMods.Clear();
+        var mismatchIssues = record.Issues.Where(issue => issue.Kind != ModLoadOrderIssueKind.CannotDetermine);
+        var modIds = hasMismatch
+            ? mismatchIssues.SelectMany(issue => issue.ModIds)
+            : record.Status == ModLoadOrderStatus.NotRequired
+                ? []
+                : record.PredictedModIds.Concat(record.UnorderedModIds);
+        var modsById = mods.ToDictionary(mod => mod.Id);
+        var names = modIds
+            .Distinct()
+            .Select(id => modsById.TryGetValue(id, out var mod) ? mod.Name : null)
+            .Where(name => !string.IsNullOrWhiteSpace(name))
+            .Cast<string>()
+            .ToArray();
+        if (names.Length == 0 && hasMismatch)
+            names = mismatchIssues.SelectMany(issue => issue.ModNames)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+
+        for (var index = 0; index < names.Length; index++)
+            LoadOrderModalMods.Add(new(index + 1, names[index]));
+
+        LoadOrderResultNotice = record.Status == ModLoadOrderStatus.NotRequired
+            ? string.Empty : LoadOrderApplyUnavailableMessage;
+        CurrentModal = RelayModal.LoadOrderResult;
+    }
+
+    private void ShowLoadOrderError(string message)
+    {
+        LoadOrderModalMods.Clear();
+        LoadOrderResultTitle = "Nie udało się sprawdzić kolejności";
+        LoadOrderResultLabel = "Szczegóły:";
+        LoadOrderResultMessage = message;
+        LoadOrderResultNotice = LoadOrderApplyUnavailableMessage;
+        CurrentModal = RelayModal.LoadOrderResult;
+    }
+
+    [RelayCommand]
+    private async Task ReverifyActiveModsAsync()
+    {
+        if (SelectedGame is null
+            || _modLibraryService is null
+            || _modRepository is null)
+            return;
+        if (_modDependencyCheckService is null)
+        {
+            const string error = "Usługa weryfikacji zależności nie jest dostępna.";
+            await _logger.WriteAsync("ERROR", error, CancellationToken.None);
+            ResetEngineAfterFailure();
+            EngineState = RelayEngineState.Error;
+            _engineTitleOverride = "BŁĄD CHECK";
+            _engineDescriptionOverride = error;
+            OnPropertyChanged(nameof(EngineTitle));
+            OnPropertyChanged(nameof(EngineDescription));
+            return;
+        }
+
+        var game = SelectedGame.Model;
+        if (!TryBeginGameOperation(game.Id, out var operation))
+        {
+            const string error = "Inna operacja dla tej gry jest już w toku; CHECK nie został uruchomiony.";
+            _engineTitleOverride = "CHECK WSTRZYMANY";
+            _engineDescriptionOverride = error;
+            OnPropertyChanged(nameof(EngineTitle));
+            OnPropertyChanged(nameof(EngineDescription));
+            return;
+        }
+        using var operationLease = operation;
+        try
+        {
+            await ReverifyActiveModsCoreAsync(game);
+        }
+        catch (Exception exception)
+        {
+            FailCompatibilityVerification(game.Id, "Nie udało się zweryfikować kompatybilności");
+            await _logger.WriteAsync("ERROR", $"CHECK failed for game {game.Id}: {exception}");
+            ResetEngineAfterFailure();
+            _engineTitleOverride = "BŁĄD CHECK";
+            _engineDescriptionOverride = exception.Message;
+            EngineState = RelayEngineState.Error;
+            OnPropertyChanged(nameof(EngineTitle));
+            OnPropertyChanged(nameof(EngineDescription));
+        }
+    }
+
+    private async Task ReverifyActiveModsCoreAsync(Game game)
+    {
+        if (_safeScan is not null && await _safeScan.HasPendingRecoveryAsync(game.Id))
+            throw new InvalidOperationException("Poprzedni Safe Scan wymaga wyjaśnienia stanu odzyskiwania przed CHECK.");
+        var modRepository = _modRepository ?? throw new InvalidOperationException("Repozytorium modów nie jest dostępne.");
+        var modLibrary = _modLibraryService ?? throw new InvalidOperationException("Biblioteka modów nie jest dostępna.");
+        var dependencyCheck = _modDependencyCheckService ?? throw new InvalidOperationException("Usługa weryfikacji zależności nie jest dostępna.");
+        var mods = await modRepository.GetByGameAsync(game.Id);
+        SetEngineStage("CHECK", "Odświeżam tożsamości i deklaracje zależności.");
+        var staleIdentityModIds = await RefreshModIdentitiesAsync(
+            game,
+            mods,
+            CancellationToken.None);
+        mods = await modRepository.GetByGameAsync(game.Id);
+        var activeMods = mods
+            .Where(mod => mod.Status.Equals("AKTYWNY", StringComparison.OrdinalIgnoreCase))
             .ToList();
 
         SetEngineStage("PONOWNE WDRAŻANIE", "Weryfikuję aktywne mody wybranej gry.");
-        var problems = new List<string>();
+        var deploymentProblems = new List<string>();
         var repaired = 0;
         for (var index = 0; index < activeMods.Count; index++)
         {
@@ -2925,12 +5260,12 @@ public sealed partial class MainWindowViewModel : ObservableObject
             EngineProgress = activeMods.Count == 0
                 ? 100
                 : (int)Math.Round((index + 1) * 100d / activeMods.Count);
-            var result = await _modLibraryService.VerifyAsync(
+            var result = await modLibrary.VerifyAsync(
                 mod,
-                SelectedGame.InstallPath);
+                game.InstallPath);
             if (!result.IsHealthy)
             {
-                problems.Add(string.IsNullOrWhiteSpace(result.ErrorMessage)
+                deploymentProblems.Add(string.IsNullOrWhiteSpace(result.ErrorMessage)
                     ? $"{mod.Name}: nie udało się zweryfikować wdrożenia"
                     : $"{mod.Name}: {result.ErrorMessage}");
                 continue;
@@ -2938,25 +5273,406 @@ public sealed partial class MainWindowViewModel : ObservableObject
             repaired += result.RepairedPaths.Count;
         }
 
-        if (problems.Count > 0)
+        mods = await modRepository.GetByGameAsync(game.Id);
+        var deploymentState = await modLibrary.VerifyDeploymentStateAsync(
+            game,
+            mods,
+            CancellationToken.None);
+        BeginCompatibilityVerification(game.Id);
+        var compatibilityProgress = new CallbackProgress<ModDependencyCheckProgress>(
+            progress =>
+            {
+                if (SelectedGame?.Id == game.Id)
+                    CompatibilityVerificationProgress = progress.Percent;
+            });
+        var dependencyResults = await dependencyCheck.CheckAsync(
+            game,
+            mods,
+            deploymentState,
+            staleIdentityModIds,
+            CancellationToken.None,
+            compatibilityProgress);
+        await PublishDependencyCheckNotificationsAsync(
+            game, mods, dependencyResults, CancellationToken.None);
+        await RefreshModCompatibilityAsync(
+            game,
+            mods,
+            dependencyResults,
+            staleIdentityModIds,
+            CancellationToken.None);
+        var modsById = mods.ToDictionary(mod => mod.Id);
+        var dependencyProblems = dependencyResults
+            .Where(record => modsById.TryGetValue(record.SourceModId, out var mod)
+                && mod.Status.Equals("AKTYWNY", StringComparison.OrdinalIgnoreCase))
+            .SelectMany(record => record.Results
+                .Where(result => result.IsProblem)
+                .Select(result =>
+                    $"{modsById[record.SourceModId].Name}: "
+                    + $"{result.Status} {result.TargetIdentifier ?? (result.Kind == ModDependencyKind.Analysis ? "Analiza" : result.Kind.ToString())} — {result.Reason}"))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+
+        if (deploymentProblems.Count > 0 || dependencyProblems.Count > 0)
         {
-            var message = string.Join(Environment.NewLine, problems);
+            var message = string.Join(Environment.NewLine, deploymentProblems.Concat(dependencyProblems));
             ResetEngineAfterFailure();
-            _engineTitleOverride = "BŁĄD WDRAŻANIA";
+            EngineState = RelayEngineState.Error;
+            _engineTitleOverride = deploymentProblems.Count > 0
+                ? "BŁĄD WDRAŻANIA"
+                : "PROBLEM ZALEŻNOŚCI";
             _engineDescriptionOverride = message;
             OnPropertyChanged(nameof(EngineTitle));
             OnPropertyChanged(nameof(EngineDescription));
+            OnPropertyChanged(nameof(EngineStateLabel));
             return;
         }
 
         await CompleteEngineOperationAsync(completedTitle: "WSZYSTKO GRA");
     }
 
+    private async Task<bool> CanActivateModAsync(Game game, Mod mod)
+    {
+        if (_modDependencyCheckService is null
+            || _modLibraryService is null
+            || _modRepository is null)
+        {
+            AddModOperationNotification(
+                "Zablokowano aktywację moda",
+                game,
+                mod,
+                "Nie można wykonać weryfikacji SHIELD i wymaganych zależności przed zmianą plików.",
+                []);
+            return false;
+        }
+
+        try
+        {
+            var mods = await _modRepository.GetByGameAsync(game.Id);
+            if (_modShieldResults is not null)
+            {
+                var shield = await _modShieldResults.GetSummaryAsync(game.Id, [mod], CancellationToken.None);
+                if (shield.Clean != 1 || shield.Unverified != 0)
+                {
+                    AddModOperationNotification(
+                        "Zablokowano aktywację moda",
+                        game,
+                        mod,
+                        "SHIELD nie potwierdził aktualnego, czystego wyniku dla tego moda.",
+                        []);
+                    _engineTitleOverride = "AKTYWACJA ZABLOKOWANA";
+                    _engineDescriptionOverride = "Wymagana jest aktualna weryfikacja SHIELD.";
+                    EngineState = RelayEngineState.Error;
+                    OnPropertyChanged(nameof(EngineTitle));
+                    OnPropertyChanged(nameof(EngineDescription));
+                    OnPropertyChanged(nameof(EngineStateLabel));
+                    return false;
+                }
+            }
+            var staleIdentityModIds = await RefreshModIdentitiesAsync(game, mods, CancellationToken.None);
+            mods = await _modRepository.GetByGameAsync(game.Id);
+            if (!mods.Any(candidate => candidate.Id == mod.Id))
+                throw new InvalidOperationException("Moda nie ma już w bibliotece wybranej gry.");
+
+            var deployment = await _modLibraryService.VerifyDeploymentStateAsync(
+                game,
+                mods,
+                CancellationToken.None);
+            var records = await _modDependencyCheckService.EvaluateAsync(
+                game,
+                mods,
+                deployment,
+                staleIdentityModIds,
+                CancellationToken.None);
+            var record = records.FirstOrDefault(item => item.SourceModId == mod.Id);
+            var blockers = record?.Results
+                .Where(result => result.IsProblem
+                    && result.AnalysisStatus.IsConclusive()
+                    && result.Confidence == ModIdentityConfidence.Confirmed
+                    && (result.Kind is ModDependencyKind.Required
+                        or ModDependencyKind.LoaderVersion
+                        or ModDependencyKind.GameVersion)
+                    && (result.Status is ModDependencyCheckStatus.Missing
+                        or ModDependencyCheckStatus.Disabled
+                        or ModDependencyCheckStatus.VersionMismatch))
+                .ToArray() ?? [];
+            if (blockers.Length > 0)
+            {
+                var reasons = string.Join(
+                    Environment.NewLine,
+                    blockers.Select(result =>
+                        $"- {result.TargetIdentifier ?? result.Kind.ToString()}: {result.Reason}"));
+                AddModOperationNotification(
+                    "Zablokowano aktywację moda",
+                    game,
+                    mod,
+                    $"Potwierdzone wymagania nie są spełnione:{Environment.NewLine}{reasons}",
+                    blockers
+                        .Where(result => result.TargetModId.HasValue)
+                        .Select(result => mods.FirstOrDefault(candidate => candidate.Id == result.TargetModId)?.Name)
+                        .OfType<string>());
+                _engineTitleOverride = "AKTYWACJA ZABLOKOWANA";
+                _engineDescriptionOverride = blockers.First().Reason;
+                EngineState = RelayEngineState.Error;
+                OnPropertyChanged(nameof(EngineTitle));
+                OnPropertyChanged(nameof(EngineDescription));
+                OnPropertyChanged(nameof(EngineStateLabel));
+                return false;
+            }
+
+            var uncertain = record?.Results
+                .Where(result =>
+                    result.Status == ModDependencyCheckStatus.Ambiguous && result.IsProblem
+                    || result.Kind == ModDependencyKind.Analysis
+                        && !result.AnalysisStatus.IsConclusive()
+                        && result.AnalysisStatus is not (ModDependencyAnalysisStatus.NotAnalyzed
+                            or ModDependencyAnalysisStatus.Analyzing
+                            or ModDependencyAnalysisStatus.Unknown))
+                .ToArray() ?? [];
+            if (uncertain.Length > 0 || record is null)
+            {
+                var reasons = uncertain.Length == 0
+                    ? "Nie otrzymano wyniku CHECK dla wybranego moda."
+                    : string.Join(
+                        Environment.NewLine,
+                        uncertain.Select(result =>
+                            $"- {result.TargetIdentifier ?? result.Kind.ToString()}: {result.Reason}"));
+                AddModOperationNotification(
+                    "Niepewne wymagania moda",
+                    game,
+                    mod,
+                    $"Nie blokują aktywacji, ale nie udało się ich jednoznacznie potwierdzić:{Environment.NewLine}{reasons}",
+                    []);
+            }
+
+            return true;
+        }
+        catch (Exception exception)
+        {
+            await _logger.WriteAsync(
+                "ERROR",
+                $"Activation dependency preflight failed for mod {mod.Id} in game {game.Id}: {exception}");
+            AddModOperationNotification(
+                "Zablokowano aktywację moda",
+                game,
+                mod,
+                $"Nie można zweryfikować zależności przed zmianą plików. Operacja została wstrzymana: {exception.Message}",
+                []);
+            return false;
+        }
+    }
+
+    private static bool IsManagedLoaderMod(Mod mod) =>
+        mod.ModType.StartsWith("Relay Managed Loader:", StringComparison.OrdinalIgnoreCase);
+
     [RelayCommand]
     private async Task InstallModAsync(ModCardViewModel modCard)
     {
         if (SelectedGame is null || _modLibraryService is null || _modRepository is null)
             return;
+
+        var game = SelectedGame.Model;
+        if (!TryBeginGameOperation(game.Id, out var operation))
+        {
+            AddModOperationNotification(
+                "Operacja wstrzymana",
+                game,
+                modCard.Model,
+                "Inna operacja dla tej gry jest już w toku.",
+                []);
+            return;
+        }
+        using var operationLease = operation;
+        if (!await CanActivateModAsync(game, modCard.Model))
+            return;
+
+        if (_modLoaderService is not null)
+        {
+            try
+            {
+                var preparation = await _modLoaderService.PrepareInstallAsync(game, modCard.Model);
+                if (preparation.IsLoaderMod && preparation.ErrorMessage is not null)
+                {
+                    ShowLoaderConfirmationError(
+                        "Nie można bezpiecznie dobrać loadera",
+                        preparation.ErrorMessage);
+                    return;
+                }
+                if (preparation.IsLoaderMod && preparation.Plan is { } plan)
+                {
+                    _pendingLoaderGame = game;
+                    _pendingLoaderModCard = modCard;
+                    _pendingLoaderPlan = plan;
+                    _pendingLoaderExistingFiles = [];
+                    IsLoaderReplacementConfirmation = false;
+                    IsLoaderConfirmationError = false;
+                    LoaderConfirmationTitle = $"Zainstalować {plan.Loader} {plan.Version}?";
+                    LoaderConfirmationMessage =
+                        $"{plan.Loader} zostanie pobrany z oficjalnego repozytorium dla gry {game.Name} i przeskanowany przez SHIELD. "
+                        + $"Wykryto Unity {plan.UnityVersion}, {plan.Runtime}, {plan.Architecture}."
+                        + (plan.ReplacesExistingLoader
+                            ? Environment.NewLine + "Wykryto istniejący lub niekompletny loader; jego zastąpienie wymaga osobnego potwierdzenia plików."
+                            : string.Empty);
+                    LoaderExistingFilesText = string.Empty;
+                    IsLoaderConfirmationOpen = true;
+                    return;
+                }
+            }
+            catch (Exception exception)
+            {
+                await _logger.WriteAsync("ERROR", $"Mod loader preparation failed: {exception}");
+                ShowLoaderConfirmationError("Nie udało się przygotować loadera", exception.Message);
+                return;
+            }
+        }
+
+        await InstallModContentAsync(modCard, game, dependenciesChecked: true);
+    }
+
+    [RelayCommand]
+    private async Task ConfirmLoaderInstallAsync()
+    {
+        if (_pendingLoaderGame is null || _pendingLoaderModCard is null || _pendingLoaderPlan is null
+            || _modLoaderService is null || _modLibraryService is null || _modRepository is null
+            || IsLoaderConfirmationError)
+        {
+            return;
+        }
+
+        if (IsLoaderInstallationInProgress)
+            return;
+
+        var game = _pendingLoaderGame;
+        var modCard = _pendingLoaderModCard;
+        var plan = _pendingLoaderPlan;
+        if (!TryBeginGameOperation(game.Id, out var operation))
+        {
+            ShowLoaderConfirmationError(
+                "Operacja wstrzymana",
+                "Inna operacja dla tej gry jest już w toku.");
+            return;
+        }
+        using var operationLease = operation;
+        if (!await CanActivateModAsync(game, modCard.Model))
+        {
+            CloseLoaderConfirmation();
+            return;
+        }
+
+        var cancellation = new CancellationTokenSource();
+        _loaderInstallCancellation = cancellation;
+        IsLoaderInstallationInProgress = true;
+        try
+        {
+            EngineState = RelayEngineState.Working;
+            EngineProgress = 35;
+            var result = await _modLoaderService.InstallAsync(
+                game,
+                modCard.Model,
+                plan,
+                IsLoaderReplacementConfirmation ? _pendingLoaderExistingFiles : [],
+                cancellation.Token);
+            if (result.RequiresFileReplacementConfirmation)
+            {
+                _pendingLoaderExistingFiles = result.ExistingFiles;
+                IsLoaderReplacementConfirmation = true;
+                IsLoaderConfirmationError = false;
+                LoaderConfirmationTitle = "Potwierdź zastąpienie plików loadera";
+                LoaderConfirmationMessage = result.ErrorMessage
+                    ?? "Poniższe pliki gry zostaną zabezpieczone kopią zapasową przed zastąpieniem.";
+                LoaderExistingFilesText = string.Join(Environment.NewLine, result.ExistingFiles);
+                EngineState = RelayEngineState.Idle;
+                EngineProgress = 0;
+                return;
+            }
+
+            if (!result.IsInstalled)
+            {
+                EngineState = RelayEngineState.Idle;
+                EngineProgress = 0;
+                ShowLoaderConfirmationError(
+                    "Nie udało się zainstalować loadera",
+                    result.ErrorMessage ?? "Instalacja loadera nie została ukończona.");
+                return;
+            }
+
+            CloseLoaderConfirmation();
+            await InstallModContentAsync(modCard, game, dependenciesChecked: true);
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            EngineState = RelayEngineState.Idle;
+            EngineProgress = 0;
+            ShowLoaderConfirmationError(
+                "Operacja anulowana",
+                "Pobieranie lub instalacja loadera zostały anulowane. Relay nie kontynuował wdrażania moda.");
+        }
+        catch (Exception exception)
+        {
+            await _logger.WriteAsync("ERROR", $"Managed loader installation failed: {exception}");
+            EngineState = RelayEngineState.Idle;
+            EngineProgress = 0;
+            ShowLoaderConfirmationError("Nie udało się zainstalować loadera", exception.Message);
+        }
+        finally
+        {
+            if (ReferenceEquals(_loaderInstallCancellation, cancellation))
+                _loaderInstallCancellation = null;
+            IsLoaderInstallationInProgress = false;
+            cancellation.Dispose();
+        }
+    }
+
+    [RelayCommand]
+    private void CancelLoaderInstall()
+    {
+        if (IsLoaderInstallationInProgress)
+        {
+            _loaderInstallCancellation?.Cancel();
+            LoaderConfirmationMessage = "Relay anuluje operację loadera...";
+            return;
+        }
+        CloseLoaderConfirmation();
+    }
+
+    private void ShowLoaderConfirmationError(string title, string message)
+    {
+        _pendingLoaderGame = null;
+        _pendingLoaderModCard = null;
+        _pendingLoaderPlan = null;
+        _pendingLoaderExistingFiles = [];
+        IsLoaderReplacementConfirmation = false;
+        IsLoaderConfirmationError = true;
+        LoaderConfirmationTitle = title;
+        LoaderConfirmationMessage = message;
+        LoaderExistingFilesText = string.Empty;
+        IsLoaderConfirmationOpen = true;
+    }
+
+    private void CloseLoaderConfirmation()
+    {
+        IsLoaderConfirmationOpen = false;
+        IsLoaderConfirmationError = false;
+        IsLoaderReplacementConfirmation = false;
+        LoaderConfirmationTitle = string.Empty;
+        LoaderConfirmationMessage = string.Empty;
+        LoaderExistingFilesText = string.Empty;
+        _pendingLoaderGame = null;
+        _pendingLoaderModCard = null;
+        _pendingLoaderPlan = null;
+        _pendingLoaderExistingFiles = [];
+    }
+
+    private async Task InstallModContentAsync(
+        ModCardViewModel modCard,
+        Game game,
+        bool dependenciesChecked = false)
+    {
+        if (_modLibraryService is null || _modRepository is null)
+            return;
+        if (!dependenciesChecked && !await CanActivateModAsync(game, modCard.Model))
+            return;
+
+        using var operation = _gameOperations?.BeginOperation(game.Id);
         modCard.ModelStatus = "INSTALOWANIE";
         try
         {
@@ -2964,7 +5680,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             EngineProgress = 35;
             var result = await _modLibraryService.InstallAsync(
                 modCard.Model,
-                SelectedGame.InstallPath,
+                game.InstallPath,
                 ModTargetPath);
             var updated = modCard.Model with
             {
@@ -2978,9 +5694,20 @@ public sealed partial class MainWindowViewModel : ObservableObject
             await _modRepository.UpsertAsync(updated);
             modCard.Update(updated);
             if (result.Status == "BŁĄD")
-                ResetEngineAfterFailure();
+            {
+                await ShowInstallationFailureAsync(
+                    updated.Name,
+                    result.ErrorMessage ?? "Instalacja moda nie została ukończona.",
+                    result.RollbackCompleted,
+                    CancellationToken.None);
+                await RefreshDependencyResultsAfterOperationAsync(game);
+            }
             else
+            {
                 await CompleteEngineOperationAsync();
+                if (result.Status.Equals("AKTYWNY", StringComparison.OrdinalIgnoreCase))
+                    await RefreshDependencyResultsAfterOperationAsync(game);
+            }
         }
         catch (Exception exception)
         {
@@ -2992,6 +5719,15 @@ public sealed partial class MainWindowViewModel : ObservableObject
             };
             await _modRepository.UpsertAsync(updated);
             modCard.Update(updated);
+            var rollbackCompleted = exception is ModInstallationException installationException
+                ? installationException.RollbackCompleted
+                : (bool?)null;
+            await ShowInstallationFailureAsync(
+                updated.Name,
+                exception.Message,
+                rollbackCompleted,
+                CancellationToken.None);
+            await RefreshDependencyResultsAfterOperationAsync(game);
         }
     }
 
@@ -3000,47 +5736,52 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
         if (_modLibraryService is null || _modRepository is null)
             return;
-        modCard.ModelStatus = "INSTALOWANIE";
+
         try
         {
-            EngineState = RelayEngineState.Working;
-            EngineProgress = 35;
-            var result = await _modLibraryService.DisableAsync(modCard.Model);
-            var updated = modCard.Model with
+            var game = await ResolveGameForModAsync(modCard.Model.GameId);
+            if (!TryBeginGameOperation(game.Id, out var operation))
             {
-                Status = result.Status,
-                CopiedFilesJson = JsonSerializer.Serialize(result.CopiedFiles),
-                BackupFilesJson = JsonSerializer.Serialize(result.BackupFiles),
-                DeploymentFilesJson = JsonSerializer.Serialize(result.DeploymentFiles),
-                DeploymentMethod = result.DeploymentMethod,
-                ErrorMessage = result.ErrorMessage
-            };
-            await _modRepository.UpsertAsync(updated);
-            modCard.Update(updated);
-            if (result.Status is "BŁĄD" or "OSTRZEŻENIE")
-            {
-                ResetEngineAfterFailure();
-                _engineTitleOverride = result.Status == "OSTRZEŻENIE"
-                    ? "OSTRZEŻENIE"
-                    : "BŁĄD WYŁĄCZANIA";
-                _engineDescriptionOverride = result.ErrorMessage
-                    ?? "Nie potwierdzono własności wdrożenia.";
-                OnPropertyChanged(nameof(EngineTitle));
-                OnPropertyChanged(nameof(EngineDescription));
+                AddModOperationNotification(
+                    "Operacja wstrzymana",
+                    game,
+                    modCard.Model,
+                    "Inna operacja dla tej gry jest już w toku.",
+                    []);
+                return;
             }
-            else
-                await CompleteEngineOperationAsync();
+            using var operationLease = operation;
+            var dependents = await GetActiveDependentsAsync(game, modCard.Model, CancellationToken.None);
+            if (dependents.Count > 0)
+            {
+                OpenDependentOperationConfirmation(
+                    modCard,
+                    DependentModOperation.Disable,
+                    dependents);
+                AddModOperationNotification(
+                    "Wykryto próbę wyłączenia wymaganej zależności",
+                    game,
+                    modCard.Model,
+                    "Aktywne mody wymagają tego moda. Oczekiwanie na potwierdzenie wspólnego wyłączenia.",
+                    dependents.Select(item => item.Mod.Name));
+                return;
+            }
+
+            await ExecuteDependentModOperationAsync(
+                game,
+                modCard,
+                DependentModOperation.Disable,
+                []);
         }
         catch (Exception exception)
         {
-            ResetEngineAfterFailure();
-            var updated = modCard.Model with
-            {
-                Status = "BŁĄD",
-                ErrorMessage = exception.Message
-            };
-            await _modRepository.UpsertAsync(updated);
-            modCard.Update(updated);
+            await _logger.WriteAsync("ERROR", $"Disable mod operation failed for {modCard.Id}: {exception}");
+            AddModOperationNotification(
+                "Nie udało się wyłączyć moda",
+                SelectedGame?.Model,
+                modCard.Model,
+                exception.Message,
+                []);
         }
     }
 
@@ -3191,6 +5932,18 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
         RefreshGameArtwork();
         StartModScanMonitor(value);
+        if (value is null)
+        {
+            Interlocked.Increment(ref _compatibilityPulseVersion);
+            SetCompatibilityDisplay(null);
+            return;
+        }
+
+        if (_compatibilityRecords.TryGetValue(value.Id, out var cached))
+            SetCompatibilityDisplay(cached);
+        else
+            SetCompatibilityDisplay(null);
+        _ = LoadSelectedCompatibilityAsync(value);
     }
 
     partial void OnDropPreviewMessageChanged(string value) => UpdateCurrentHistoryState();

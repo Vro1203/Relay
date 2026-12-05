@@ -16,5 +16,6 @@ public sealed record Mod
     public string? DeploymentFilesJson { get; init; }
     public string DeploymentMethod { get; init; } = "Nieznana";
     public string? ErrorMessage { get; init; }
+    public ModIdentity? Identity { get; init; }
     public DateTimeOffset AddedAt { get; init; } = DateTimeOffset.UtcNow;
 }

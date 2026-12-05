@@ -20,7 +20,7 @@ public sealed class ModShieldResults(AppDataPaths paths) : IModShieldResults
         ValidateScope(mod, archive);
         if (work is not null)
             ValidateScope(mod, work);
-        var workPath = GetWorkPath(mod);
+        var workPath = ModLibraryService.GetWorkDirectory(mod.ArchivePath!, ModLibraryService.IsManagedLoaderMod(mod));
         var workHash = await HashWorkAsync(workPath, cancellationToken);
         var status = Outcome(archive);
         if (status == "CLEAN" && work is not null
@@ -106,7 +106,8 @@ public sealed class ModShieldResults(AppDataPaths paths) : IModShieldResults
                 : await RelayShieldService.CalculateTargetHashAsync(mod.ArchivePath, cancellationToken);
             var actualWork = string.IsNullOrWhiteSpace(mod.ArchivePath)
                 ? string.Empty
-                : await HashWorkAsync(GetWorkPath(mod), cancellationToken);
+                : await HashWorkAsync(ModLibraryService.GetWorkDirectory(
+                    mod.ArchivePath, ModLibraryService.IsManagedLoaderMod(mod)), cancellationToken);
             if (!string.Equals(archiveHash, actualArchive, StringComparison.OrdinalIgnoreCase)
                 || !string.Equals(workHash, actualWork, StringComparison.OrdinalIgnoreCase))
             {
@@ -140,7 +141,8 @@ public sealed class ModShieldResults(AppDataPaths paths) : IModShieldResults
         SqliteConnection connection, Mod mod, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(mod.ArchivePath) || !File.Exists(mod.ArchivePath)
-            || await HashWorkAsync(GetWorkPath(mod), cancellationToken) != EmptyHash)
+            || await HashWorkAsync(ModLibraryService.GetWorkDirectory(
+                mod.ArchivePath, ModLibraryService.IsManagedLoaderMod(mod)), cancellationToken) != EmptyHash)
             return null;
 
         await using var lookup = connection.CreateCommand();
@@ -252,9 +254,6 @@ public sealed class ModShieldResults(AppDataPaths paths) : IModShieldResults
         await command.ExecuteNonQueryAsync(cancellationToken);
         return connection;
     }
-
-    private static string GetWorkPath(Mod mod) =>
-        Path.Combine(Path.GetDirectoryName(Path.GetFullPath(mod.ArchivePath!))!, "_work");
 
     private static void ValidateScope(Mod mod, RelayShieldScanResult scan)
     {

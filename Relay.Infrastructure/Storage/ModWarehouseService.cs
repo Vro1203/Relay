@@ -80,6 +80,35 @@ public sealed class ModWarehouseService(AppDataPaths paths) : IModWarehouseServi
             Directory.Delete(modFolder, recursive: true);
     }
 
+    public ModWarehouseDeletion? StageDeleteMod(Game game, Mod mod)
+    {
+        var gameFolder = EnsureGameFolder(game);
+        var modFolder = FindManifestFolder(gameFolder, "ModId", mod.Id);
+        if (modFolder is null)
+            return null;
+
+        var stagedFolder = Path.Combine(gameFolder, $".relay-delete-{Guid.NewGuid():N}");
+        Directory.Move(modFolder, stagedFolder);
+        return new ModWarehouseDeletion(modFolder, stagedFolder);
+    }
+
+    public void RestoreStagedModDeletion(ModWarehouseDeletion deletion)
+    {
+        ValidateDeletionPaths(deletion);
+        if (!Directory.Exists(deletion.StagedPath))
+            throw new DirectoryNotFoundException($"Nie znaleziono archiwum oczekującego na przywrócenie: {deletion.StagedPath}");
+        if (Directory.Exists(deletion.OriginalPath))
+            throw new IOException($"Nie można przywrócić archiwum; folder docelowy już istnieje: {deletion.OriginalPath}");
+        Directory.Move(deletion.StagedPath, deletion.OriginalPath);
+    }
+
+    public void CommitStagedModDeletion(ModWarehouseDeletion deletion)
+    {
+        ValidateDeletionPaths(deletion);
+        if (Directory.Exists(deletion.StagedPath))
+            Directory.Delete(deletion.StagedPath, recursive: true);
+    }
+
     public async Task<IReadOnlyDictionary<Guid, string>> MigrateAsync(
         IReadOnlyCollection<Game> games,
         IReadOnlyCollection<Mod> mods,
@@ -200,5 +229,24 @@ public sealed class ModWarehouseService(AppDataPaths paths) : IModWarehouseServi
             builder.Append(invalid.Contains(character) || character is '/' or '\\' ? '_' : character);
         var result = builder.ToString().Trim().TrimEnd('.');
         return string.IsNullOrWhiteSpace(result) ? "Relay" : result;
+    }
+
+    private void ValidateDeletionPaths(ModWarehouseDeletion deletion)
+    {
+        ArgumentNullException.ThrowIfNull(deletion);
+        var root = Path.GetFullPath(paths.ModsDirectory)
+            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+            + Path.DirectorySeparatorChar;
+        var original = Path.GetFullPath(deletion.OriginalPath);
+        var staged = Path.GetFullPath(deletion.StagedPath);
+        if (!original.StartsWith(root, StringComparison.OrdinalIgnoreCase)
+            || !staged.StartsWith(root, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(
+                Path.GetDirectoryName(original),
+                Path.GetDirectoryName(staged),
+                StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ArgumentException("Ścieżki archiwum muszą wskazywać ten sam folder wewnątrz magazynu Relay.", nameof(deletion));
+        }
     }
 }

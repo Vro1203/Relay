@@ -1,5 +1,6 @@
 using Microsoft.Data.Sqlite;
 using Relay.Core.Interfaces;
+using Relay.Core.Models;
 using Relay.Infrastructure.Storage;
 
 namespace Relay.Infrastructure.Database;
@@ -77,8 +78,124 @@ public sealed class SqliteDatabaseInitializer(AppDataPaths paths) : IDatabaseIni
                 DeployedAt TEXT NOT NULL,
                 PRIMARY KEY (ModId, DestinationPath)
             );
+            CREATE TABLE IF NOT EXISTS InstallTransactions (
+                TransactionId TEXT NOT NULL PRIMARY KEY,
+                GameId TEXT NOT NULL,
+                GameName TEXT NOT NULL,
+                ModId TEXT NOT NULL,
+                ModName TEXT NOT NULL,
+                InstallPath TEXT NOT NULL,
+                PreviousRegistryJson TEXT NOT NULL,
+                State TEXT NOT NULL,
+                ErrorMessage TEXT NULL,
+                StartedAt TEXT NOT NULL,
+                UpdatedAt TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS InstallTransactionFiles (
+                Id TEXT NOT NULL PRIMARY KEY,
+                TransactionId TEXT NOT NULL,
+                Sequence INTEGER NOT NULL,
+                SourcePath TEXT NOT NULL,
+                DestinationPath TEXT NOT NULL,
+                SourceSha256 TEXT NOT NULL,
+                OriginalExisted INTEGER NOT NULL,
+                OriginalBackupPath TEXT NULL,
+                OriginalBackupSha256 TEXT NOT NULL,
+                OriginalBackupSize INTEGER NOT NULL,
+                StagingPath TEXT NOT NULL,
+                CreatedDirectoriesJson TEXT NOT NULL,
+                State TEXT NOT NULL,
+                Method TEXT NOT NULL,
+                FOREIGN KEY (TransactionId) REFERENCES InstallTransactions (TransactionId),
+                UNIQUE (TransactionId, Sequence)
+            );
+            CREATE TABLE IF NOT EXISTS ModDependencyGraphSources (
+                GameId TEXT NOT NULL,
+                SourceModId TEXT NOT NULL,
+                ContentSha256 TEXT NOT NULL,
+                AnalysisStatus TEXT NOT NULL,
+                AnalyzedAt TEXT NULL,
+                DiagnosticsJson TEXT NOT NULL,
+                DeclarationsSha256 TEXT NOT NULL,
+                PRIMARY KEY (GameId, SourceModId),
+                FOREIGN KEY (GameId) REFERENCES Games (Id) ON DELETE CASCADE,
+                FOREIGN KEY (SourceModId) REFERENCES Mods (Id) ON DELETE CASCADE
+            );
+            CREATE TABLE IF NOT EXISTS ModDependencyGraphDeclarations (
+                GameId TEXT NOT NULL,
+                SourceModId TEXT NOT NULL,
+                DeclarationIndex INTEGER NOT NULL,
+                DeclarationJson TEXT NOT NULL,
+                PRIMARY KEY (GameId, SourceModId, DeclarationIndex),
+                FOREIGN KEY (GameId, SourceModId)
+                    REFERENCES ModDependencyGraphSources (GameId, SourceModId) ON DELETE CASCADE
+            );
+            CREATE TABLE IF NOT EXISTS ModDependencyCheckResults (
+                GameId TEXT NOT NULL,
+                SourceModId TEXT NOT NULL,
+                ResultsJson TEXT NOT NULL,
+                CheckedAt TEXT NOT NULL,
+                PRIMARY KEY (GameId, SourceModId),
+                FOREIGN KEY (GameId) REFERENCES Games (Id) ON DELETE CASCADE,
+                FOREIGN KEY (SourceModId) REFERENCES Mods (Id) ON DELETE CASCADE
+            );
+            CREATE TABLE IF NOT EXISTS ModLoadOrderResults (
+                GameId TEXT NOT NULL PRIMARY KEY,
+                ResultJson TEXT NOT NULL,
+                EvaluatedAt TEXT NOT NULL,
+                FOREIGN KEY (GameId) REFERENCES Games (Id) ON DELETE CASCADE
+            );
+            CREATE TABLE IF NOT EXISTS ModCompatibilityResults (
+                GameId TEXT NOT NULL PRIMARY KEY,
+                ResultJson TEXT NOT NULL,
+                EvaluatedAt TEXT NOT NULL,
+                FOREIGN KEY (GameId) REFERENCES Games (Id) ON DELETE CASCADE
+            );
+            CREATE TABLE IF NOT EXISTS DependencyNotifications (
+                Id TEXT NOT NULL PRIMARY KEY,
+                GameId TEXT NOT NULL,
+                ModId TEXT NOT NULL,
+                PayloadJson TEXT NOT NULL,
+                Signature TEXT NOT NULL,
+                IsActive INTEGER NOT NULL,
+                IsRead INTEGER NOT NULL,
+                FirstSeenAt TEXT NOT NULL,
+                UpdatedAt TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS IX_DependencyNotifications_Game
+                ON DependencyNotifications (GameId);
             """;
         await command.ExecuteNonQueryAsync(cancellationToken);
+
+        await using (var transaction = connection.BeginTransaction())
+        {
+            await using var cleanup = connection.CreateCommand();
+            cleanup.Transaction = transaction;
+            cleanup.CommandText = """
+                DELETE FROM DependencyNotifications
+                WHERE json_extract(PayloadJson, '$.loadOrderIssue.kind') = $cannotDetermine
+                   OR (json_extract(PayloadJson, '$.result.kind') = $analysisKind
+                       AND json_extract(PayloadJson, '$.result.status') = $unknownCheck
+                       AND json_extract(PayloadJson, '$.result.analysisStatus')
+                           IN ($notAnalyzed, $analyzing, $unknownAnalysis));
+                DELETE FROM ModCompatibilityResults
+                WHERE GameId IN (
+                    SELECT GameId FROM ModLoadOrderResults
+                    WHERE COALESCE(json_extract(ResultJson, '$.evaluationVersion'), 0) < $orderVersion
+                );
+                DELETE FROM ModLoadOrderResults
+                WHERE COALESCE(json_extract(ResultJson, '$.evaluationVersion'), 0) < $orderVersion;
+                """;
+            cleanup.Parameters.AddWithValue("$cannotDetermine", (int)ModLoadOrderIssueKind.CannotDetermine);
+            cleanup.Parameters.AddWithValue("$analysisKind", (int)ModDependencyKind.Analysis);
+            cleanup.Parameters.AddWithValue("$unknownCheck", (int)ModDependencyCheckStatus.Unknown);
+            cleanup.Parameters.AddWithValue("$notAnalyzed", (int)ModDependencyAnalysisStatus.NotAnalyzed);
+            cleanup.Parameters.AddWithValue("$analyzing", (int)ModDependencyAnalysisStatus.Analyzing);
+            cleanup.Parameters.AddWithValue("$unknownAnalysis", (int)ModDependencyAnalysisStatus.Unknown);
+            cleanup.Parameters.AddWithValue("$orderVersion", ModLoadOrderRecord.CurrentEvaluationVersion);
+            await cleanup.ExecuteNonQueryAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+        }
 
         await AddColumnIfMissingAsync(connection, "Games", "Platform",
             "ALTER TABLE Games ADD COLUMN Platform TEXT NOT NULL DEFAULT 'Nieznana';", cancellationToken);
@@ -106,7 +223,8 @@ public sealed class SqliteDatabaseInitializer(AppDataPaths paths) : IDatabaseIni
             ("BackupFilesJson", "TEXT NULL"),
             ("DeploymentFilesJson", "TEXT NULL"),
             ("DeploymentMethod", "TEXT NOT NULL DEFAULT 'Nieznana'"),
-            ("ErrorMessage", "TEXT NULL")
+            ("ErrorMessage", "TEXT NULL"),
+            ("IdentityJson", "TEXT NULL")
         })
         {
             await AddColumnIfMissingAsync(connection, "Mods", column,
@@ -119,6 +237,7 @@ public sealed class SqliteDatabaseInitializer(AppDataPaths paths) : IDatabaseIni
             "ALTER TABLE RelayShieldScans ADD COLUMN ThreatCount INTEGER NOT NULL DEFAULT 0;",
             cancellationToken);
 
+        await SqliteModDependencyGraphStore.BackfillMissingSourcesAsync(connection, cancellationToken);
         await InitializeShieldDatabaseAsync(paths, cancellationToken);
     }
 

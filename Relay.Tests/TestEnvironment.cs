@@ -9,7 +9,7 @@ namespace Relay.Tests;
 internal static class TestEnvironment
 {
     internal static readonly string RootDirectory =
-        Path.Combine(Path.GetTempPath(), "RelayTests");
+        Path.Combine(Path.GetTempPath(), "RelayTests", Guid.NewGuid().ToString("N"));
 
     [ModuleInitializer]
     internal static void Initialize()

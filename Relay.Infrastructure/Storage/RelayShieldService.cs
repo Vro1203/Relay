@@ -112,6 +112,13 @@ public sealed class RelayShieldService : IRelayShieldService
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         if (!File.Exists(path) && !Directory.Exists(path))
         {
+            var detection = await GetRecentThreatDetectionsWithRetryAsync(path, cancellationToken);
+            if (detection.Count > 0)
+            {
+                var blockedResult = CreatePreReadThreatResult(path, detection, gameId, modId);
+                await SaveResultAsync(blockedResult, cancellationToken);
+                return blockedResult;
+            }
             throw new FileNotFoundException("Nie znaleziono pliku ani folderu do skanowania.", path);
         }
 
@@ -128,33 +135,17 @@ public sealed class RelayShieldService : IRelayShieldService
         {
             sha256 = await CalculateTargetHashAsync(path, cancellationToken);
         }
-        catch (IOException exception) when (
-            exception.Message.Contains("wirus", StringComparison.OrdinalIgnoreCase)
-            || exception.Message.Contains("virus", StringComparison.OrdinalIgnoreCase)
-            || exception.Message.Contains("potencjalnie", StringComparison.OrdinalIgnoreCase))
+        catch (Exception exception) when (
+            (exception is IOException or UnauthorizedAccessException)
+            && (!File.Exists(path) && !Directory.Exists(path)
+                || exception.Message.Contains("wirus", StringComparison.OrdinalIgnoreCase)
+                || exception.Message.Contains("virus", StringComparison.OrdinalIgnoreCase)
+                || exception.Message.Contains("potencjalnie", StringComparison.OrdinalIgnoreCase)))
         {
-            var blockedResult = new RelayShieldScanResult
-            {
-                GameId = gameId,
-                ModId = modId,
-                TargetPath = Path.GetFullPath(path),
-                TargetName = Path.GetFileName(Path.TrimEndingDirectorySeparator(path)),
-                Status = "THREAT_FOUND",
-                ExitCode = -2147024891,
-                Output = exception.Message,
-                Sha256 = string.Empty,
-                Size = 0,
-                AntivirusSignatureVersion = string.IsNullOrWhiteSpace(signatureVersion)
-                    ? null
-                    : signatureVersion,
-                DetectedThreats = ["Nie podano nazwy zagrożenia przez system Windows"],
-                WasQuarantined = false,
-                ThreatCount = 1,
-                Severity = "Nie podano przez Defendera",
-                DefenderAction = "Microsoft Defender zablokował odczyt pliku",
-                Reason = exception.Message,
-                ScannedAt = DateTimeOffset.UtcNow
-            };
+            var detection = await GetRecentThreatDetectionsWithRetryAsync(path, cancellationToken);
+            if (detection.Count == 0)
+                throw;
+            var blockedResult = CreatePreReadThreatResult(path, detection, gameId, modId);
             await SaveResultAsync(blockedResult, cancellationToken);
             return blockedResult;
         }
@@ -185,30 +176,26 @@ public sealed class RelayShieldService : IRelayShieldService
         var output = string.Join(Environment.NewLine,
             new[] { processResult.StandardOutput, processResult.StandardError }
                 .Where(value => !string.IsNullOrWhiteSpace(value)));
-        var threatHistory = new ThreatDetectionHistory(0, [], string.Empty, false);
+        var threatHistory = new ThreatDetectionHistory(0, [], string.Empty, false, false);
         ReportProgress(
             isExtractedFolder ? 82 : 48,
             "SHIELD",
             "Weryfikowanie historii wykryć Defendera.");
-        for (var historyAttempt = 0; historyAttempt < 3; historyAttempt++)
-        {
-            var currentHistory = await GetRecentThreatDetectionsAsync(path, cancellationToken);
-            if (currentHistory.Count > 0)
-            {
-                threatHistory = currentHistory;
-                break;
-            }
-            if (historyAttempt < 2)
-                await Task.Delay(400, cancellationToken);
-        }
+        threatHistory = await GetRecentThreatDetectionsWithRetryAsync(path, cancellationToken);
         var knownTestThreat = await DetectKnownEicarSignatureAsync(path, cancellationToken);
         if (knownTestThreat)
         {
             threatHistory = new ThreatDetectionHistory(
-                1,
-                ["EICAR-Test-File"],
-                "Known EICAR antivirus test signature detected.",
-                false);
+                Math.Max(1, threatHistory.Count),
+                threatHistory.ThreatNames.Append("EICAR-Test-File")
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToArray(),
+                string.Join(
+                    Environment.NewLine,
+                    threatHistory.Output,
+                    "Known EICAR antivirus test signature detected."),
+                threatHistory.ActionSuccess,
+                threatHistory.WasQuarantined);
         }
         var mergedOutput = string.IsNullOrWhiteSpace(threatHistory.Output)
             ? output
@@ -219,10 +206,15 @@ public sealed class RelayShieldService : IRelayShieldService
             foreach (var threatName in threatHistory.ThreatNames)
                 threats = threats.Append(threatName).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         }
+        var parsedStatus = ParseScanStatus(processResult.ExitCode, mergedOutput);
+        var cleanTargetVerified = parsedStatus == "CLEAN" && threatHistory.Count == 0
+            && await HasUnchangedScanTargetAsync(path, sha256, cancellationToken);
         var status = threatHistory.Count > 0
             ? "THREAT_FOUND"
-            : ParseScanStatus(processResult.ExitCode, mergedOutput);
-        var wasQuarantined = ParseWasQuarantined(output);
+            : parsedStatus == "CLEAN" && !cleanTargetVerified
+                ? "INCONCLUSIVE"
+                : parsedStatus;
+        var wasQuarantined = threatHistory.WasQuarantined || ParseWasQuarantined(mergedOutput);
         var threatCount = Math.Max(
             ParseThreatCount(mergedOutput, threats.Count),
             threatHistory.Count);
@@ -239,7 +231,9 @@ public sealed class RelayShieldService : IRelayShieldService
         }
         var reason = knownTestThreat
             ? "Wykryto oficjalną sygnaturę testową EICAR; plik nie jest złośliwym kodem."
-            : ParseReason(mergedOutput);
+            : parsedStatus == "CLEAN" && status == "INCONCLUSIVE"
+                ? "Nie można potwierdzić, że zawartość pozostała niezmieniona podczas skanowania."
+                : ParseReason(mergedOutput);
 
         var result = new RelayShieldScanResult
         {
@@ -614,14 +608,6 @@ public sealed class RelayShieldService : IRelayShieldService
             return "QUARANTINE";
         if (ParseThreatCount(output, 0) > 0)
             return "THREAT_FOUND";
-        if (Contains(output,
-                "threats found",
-                "threat found",
-                "threat detected",
-                "detection",
-                "zgłoszono zagrożenie",
-                "znaleziono zagrożenie"))
-            return "THREAT_FOUND";
         if (exitCode == 0 &&
             Contains(output,
                 "no threats found",
@@ -629,8 +615,19 @@ public sealed class RelayShieldService : IRelayShieldService
                 "found no threats",
                 "found 0 threats",
                 "no malware",
+                "no detections found",
+                "no detection found",
+                "no threat detected",
                 "nie znaleziono zagrożeń"))
             return "CLEAN";
+        if (Contains(output,
+                "threats found",
+                "threat found",
+                "threat detected",
+                "detected threat",
+                "zgłoszono zagrożenie",
+                "znaleziono zagrożenie"))
+            return "THREAT_FOUND";
         if (exitCode == 0)
             return "INCONCLUSIVE";
         return "ERROR";
@@ -641,10 +638,39 @@ public sealed class RelayShieldService : IRelayShieldService
         return Contains(output,
             "has been quarantined",
             "was quarantined",
+            "actiontaken: quarantined",
             "moved to quarantine",
+            "actiontaken: quarantine",
+            "action: quarantine",
+            "action: quarantined",
+            "quarantined successfully",
             "przeniesiono do kwarantanny",
             "został poddany kwarantannie",
-            "zostało poddane kwarantannie");
+            "zostało poddane kwarantannie",
+            "poddano kwarantannie");
+    }
+
+    private static DateTimeOffset? ParseDetectionTime(string value)
+    {
+        if (DateTimeOffset.TryParse(value, out var parsed))
+            return parsed;
+
+        var match = Regex.Match(
+            value,
+            @"^/Date\((?<milliseconds>-?\d+)(?:[+-]\d{4})?\)/$",
+            RegexOptions.CultureInvariant);
+        if (!match.Success
+            || !long.TryParse(match.Groups["milliseconds"].Value, out var milliseconds))
+            return null;
+
+        try
+        {
+            return DateTimeOffset.FromUnixTimeMilliseconds(milliseconds);
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            return null;
+        }
     }
 
     private static int ParseThreatCount(string output, int detectedNamesCount)
@@ -746,8 +772,13 @@ public sealed class RelayShieldService : IRelayShieldService
 
     internal static async Task<string> CalculateTargetHashAsync(
         string path,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IDictionary<string, string>? fileHashes = null)
     {
+        path = Path.GetFullPath(path);
+        if (Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(path)) is { } parent)
+            ModLibraryService.EnsureNoReparsePoints(parent, path);
+
         if (File.Exists(path))
         {
             await using var stream = File.OpenRead(path);
@@ -759,10 +790,11 @@ public sealed class RelayShieldService : IRelayShieldService
         {
             var root = Path.GetFullPath(path);
             using var aggregate = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-            foreach (var file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)
+            foreach (var file in EnumerateScanFiles(root, cancellationToken)
                          .OrderBy(value => value, StringComparer.OrdinalIgnoreCase))
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                ModLibraryService.EnsureNoReparsePoints(root, file);
                 var relative = Path.GetRelativePath(root, file);
                 var relativeBytes = Encoding.UTF8.GetBytes(relative.Replace('\\', '/'));
                 var nameLength = new byte[sizeof(int)];
@@ -770,12 +802,51 @@ public sealed class RelayShieldService : IRelayShieldService
                 aggregate.AppendData(nameLength);
                 aggregate.AppendData(relativeBytes);
                 await using var stream = File.OpenRead(file);
-                aggregate.AppendData(await SHA256.HashDataAsync(stream, cancellationToken));
+                var hash = await SHA256.HashDataAsync(stream, cancellationToken);
+                aggregate.AppendData(hash);
+                fileHashes?.Add(file, Convert.ToHexString(hash));
             }
             return Convert.ToHexString(aggregate.GetHashAndReset()).ToLowerInvariant();
         }
 
         return string.Empty;
+    }
+
+    internal static IEnumerable<string> EnumerateScanFiles(string root, CancellationToken cancellationToken)
+    {
+        var directories = new Stack<string>();
+        directories.Push(root);
+        while (directories.TryPop(out var directory))
+        {
+            foreach (var entry in Directory.EnumerateFileSystemEntries(directory))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var attributes = File.GetAttributes(entry);
+                if ((attributes & FileAttributes.ReparsePoint) != 0)
+                    throw new IOException($"Ścieżka skanowania zawiera punkt ponownej analizy: {entry}");
+                if ((attributes & FileAttributes.Directory) != 0)
+                    directories.Push(entry);
+                else
+                    yield return entry;
+            }
+        }
+    }
+
+    internal static async Task<bool> HasUnchangedScanTargetAsync(
+        string path, string expectedHash, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (string.IsNullOrWhiteSpace(expectedHash))
+            return false;
+        try
+        {
+            var actualHash = await CalculateTargetHashAsync(path, cancellationToken);
+            return actualHash.Equals(expectedHash, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
     }
 
     private static long CalculateTargetSize(string path)
@@ -785,17 +856,7 @@ public sealed class RelayShieldService : IRelayShieldService
         if (!Directory.Exists(path))
             return 0;
         return Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories)
-            .Sum(file =>
-            {
-                try
-                {
-                    return new FileInfo(file).Length;
-                }
-                catch
-                {
-                    return 0;
-                }
-            });
+            .Sum(file => new FileInfo(file).Length);
     }
 
     private static bool Contains(string value, params string[] terms)
@@ -842,6 +903,34 @@ public sealed class RelayShieldService : IRelayShieldService
         };
     }
 
+    private static RelayShieldScanResult CreatePreReadThreatResult(
+        string path,
+        ThreatDetectionHistory detection,
+        Guid? gameId,
+        Guid? modId) =>
+        new()
+        {
+            GameId = gameId,
+            ModId = modId,
+            TargetPath = Path.GetFullPath(path),
+            TargetName = Path.GetFileName(Path.TrimEndingDirectorySeparator(path)),
+            Status = "THREAT_FOUND",
+            ExitCode = -2147024891,
+            Output = detection.Output,
+            Sha256 = string.Empty,
+            Size = 0,
+            DetectedThreats = detection.ThreatNames.Count > 0
+                ? detection.ThreatNames
+                : ["Nie podano nazwy zagrożenia przez system Windows"],
+            WasQuarantined = detection.WasQuarantined || ParseWasQuarantined(detection.Output),
+            ThreatCount = detection.Count,
+            DefenderAction = detection.ActionSuccess
+                ? "Microsoft Defender potwierdził wykonanie działania"
+                : "Microsoft Defender wykrył zagrożenie przed odczytem",
+            Reason = "Microsoft Defender zgłosił zagrożenie dla pliku przed odczytem.",
+            ScannedAt = DateTimeOffset.UtcNow
+        };
+
     private static async Task<bool> DetectKnownEicarSignatureAsync(
         string path,
         CancellationToken cancellationToken)
@@ -862,6 +951,7 @@ public sealed class RelayShieldService : IRelayShieldService
                             !item.FullName.EndsWith("/", StringComparison.Ordinal)
                             && !item.FullName.EndsWith("\\", StringComparison.Ordinal)))
                         {
+                            cancellationToken.ThrowIfCancellationRequested();
                             if (entry.Length > 1024 * 1024)
                                 continue;
                             using var stream = entry.Open();
@@ -872,7 +962,6 @@ public sealed class RelayShieldService : IRelayShieldService
                         }
                     }
                     catch (InvalidDataException) { }
-                    catch (IOException) { }
                 }
 
                 if (new FileInfo(path).Length <= 1024 * 1024)
@@ -911,7 +1000,8 @@ public sealed class RelayShieldService : IRelayShieldService
         int Count,
         IReadOnlyList<string> ThreatNames,
         string Output,
-        bool ActionSuccess);
+        bool ActionSuccess,
+        bool WasQuarantined);
 
     private async Task<ThreatDetectionHistory> GetRecentThreatDetectionsAsync(
         string targetPath,
@@ -919,12 +1009,12 @@ public sealed class RelayShieldService : IRelayShieldService
     {
         var powershell = FindWindowsPowerShell();
         if (powershell is null)
-            return new ThreatDetectionHistory(0, [], string.Empty, false);
+            return new ThreatDetectionHistory(0, [], string.Empty, false, false);
 
         try
         {
             var script =
-                "Get-MpThreatDetection -ErrorAction SilentlyContinue | Sort-Object InitialDetectionTime -Descending | Select-Object -First 20 ThreatName,ActionSuccess,ActionTaken,InitialDetectionTime,Resources | ConvertTo-Json -Compress -Depth 5";
+                "$names = @{}; Get-MpThreat -ErrorAction SilentlyContinue | ForEach-Object { $names[[string]$_.ThreatID] = $_.ThreatName }; Get-MpThreatDetection -ErrorAction SilentlyContinue | Sort-Object InitialDetectionTime -Descending | Select-Object -First 100 ThreatID,@{Name='ThreatName';Expression={$names[[string]$_.ThreatID]}},ActionSuccess,ActionTaken,CleaningActionID,ThreatStatusID,InitialDetectionTime,Resources | ConvertTo-Json -Compress -Depth 5";
             using var historyTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             using var linkedCancellation = CancellationTokenSource.CreateLinkedTokenSource(
                 cancellationToken,
@@ -934,7 +1024,7 @@ public sealed class RelayShieldService : IRelayShieldService
                 ["-NoProfile", "-NonInteractive", "-Command", script],
                 linkedCancellation.Token);
             if (string.IsNullOrWhiteSpace(processResult.Output))
-                return new ThreatDetectionHistory(0, [], string.Empty, false);
+                return new ThreatDetectionHistory(0, [], string.Empty, false, false);
 
             using var document = JsonDocument.Parse(processResult.Output);
             var root = document.RootElement;
@@ -943,11 +1033,11 @@ public sealed class RelayShieldService : IRelayShieldService
                 : [root];
 
             var targetFullPath = Path.GetFullPath(targetPath);
-            var targetName = Path.GetFileName(Path.TrimEndingDirectorySeparator(targetFullPath));
             var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var lines = new List<string>();
             var count = 0;
             var actionSuccess = false;
+            var wasQuarantined = false;
 
             foreach (var entry in entries)
             {
@@ -956,24 +1046,22 @@ public sealed class RelayShieldService : IRelayShieldService
                     ? ReadJsonResources(resourceElement)
                     : [];
                 var matchesTarget = resources.Any(resource =>
-                    resource.Contains(targetName, StringComparison.OrdinalIgnoreCase)
-                    || resource.Contains(targetFullPath, StringComparison.OrdinalIgnoreCase));
+                    ResourceMatchesTarget(resource, targetFullPath));
                 if (!matchesTarget)
                     continue;
 
-                DateTimeOffset? detectedAt = null;
-                var detectedText = ReadJsonString(entry, "InitialDetectionTime");
-                if (DateTimeOffset.TryParse(detectedText, out var parsed))
-                    detectedAt = parsed;
+                var detectedAt = ParseDetectionTime(ReadJsonString(entry, "InitialDetectionTime"));
                 if (detectedAt.HasValue
-                    && DateTimeOffset.UtcNow - detectedAt.Value.ToUniversalTime() > TimeSpan.FromMinutes(10))
+                    && (DateTimeOffset.UtcNow - detectedAt.Value.ToUniversalTime() > TimeSpan.FromMinutes(10)
+                        || detectedAt.Value.ToUniversalTime() - DateTimeOffset.UtcNow > TimeSpan.FromMinutes(1)))
                     continue;
 
                 count++;
                 if (!string.IsNullOrWhiteSpace(threatName))
                     names.Add(threatName);
-                var actionTaken = ReadJsonString(entry, "ActionTaken");
+                var actionTaken = ReadDetectionAction(entry);
                 actionSuccess |= ReadJsonBoolean(entry, "ActionSuccess");
+                wasQuarantined |= IsQuarantinedDetection(entry);
                 lines.Add(string.IsNullOrWhiteSpace(actionTaken)
                     ? $"Threat detection: {threatName}"
                     : $"Threat detection: {threatName}; ActionTaken: {actionTaken}");
@@ -985,12 +1073,98 @@ public sealed class RelayShieldService : IRelayShieldService
                 count,
                 names.ToArray(),
                 string.Join(Environment.NewLine, lines),
-                actionSuccess);
+                actionSuccess,
+                wasQuarantined);
         }
-        catch
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            return new ThreatDetectionHistory(0, [], string.Empty, false);
+            return new ThreatDetectionHistory(0, [], string.Empty, false, false);
         }
+        catch (JsonException)
+        {
+            return new ThreatDetectionHistory(0, [], string.Empty, false, false);
+        }
+        catch (InvalidOperationException)
+        {
+            return new ThreatDetectionHistory(0, [], string.Empty, false, false);
+        }
+    }
+
+    private async Task<ThreatDetectionHistory> GetRecentThreatDetectionsWithRetryAsync(
+        string targetPath,
+        CancellationToken cancellationToken)
+    {
+        var detection = new ThreatDetectionHistory(0, [], string.Empty, false, false);
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            detection = await GetRecentThreatDetectionsAsync(targetPath, cancellationToken);
+            if (detection.Count > 0)
+                break;
+            if (attempt < 2)
+                await Task.Delay(400, cancellationToken);
+        }
+        return detection;
+    }
+
+    private static string ReadDetectionAction(JsonElement entry)
+    {
+        var action = ReadJsonString(entry, "ActionTaken");
+        if (!string.IsNullOrWhiteSpace(action))
+            return action;
+
+        return ReadDetectionInteger(entry, "ThreatStatusID") switch
+        {
+            2 => "Cleaned",
+            3 => "Quarantined",
+            4 => "Removed",
+            5 => "Allowed",
+            6 => "Blocked",
+            102 => "Quarantine failed",
+            103 => "Removal failed",
+            _ => string.Empty
+        };
+    }
+
+    private static bool IsQuarantinedDetection(JsonElement entry) =>
+        ReadDetectionInteger(entry, "ThreatStatusID") == 3
+        || ReadDetectionInteger(entry, "CleaningActionID") == 2;
+
+    private static int ReadDetectionInteger(JsonElement entry, string name)
+    {
+        if (!entry.TryGetProperty(name, out var value))
+            return 0;
+        if (value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var number))
+            return number;
+        return int.TryParse(value.ToString(), out number) ? number : 0;
+    }
+
+    private static bool ResourceMatchesTarget(string resource, string targetFullPath)
+    {
+        var normalizedResource = resource.Replace('/', '\\');
+        var normalizedTarget = Path.TrimEndingDirectorySeparator(Path.GetFullPath(targetFullPath))
+            .Replace('/', '\\');
+        var searchFrom = 0;
+        while (searchFrom < normalizedResource.Length)
+        {
+            var index = normalizedResource.IndexOf(
+                normalizedTarget,
+                searchFrom,
+                StringComparison.OrdinalIgnoreCase);
+            if (index < 0)
+                return false;
+
+            var end = index + normalizedTarget.Length;
+            if (end == normalizedResource.Length
+                || normalizedResource[end] is '\\' or '/' or '!' or '|' or '>')
+                return true;
+            if (normalizedResource[end] == '-'
+                && end + 1 < normalizedResource.Length
+                && normalizedResource[end + 1] == '>')
+                return true;
+
+            searchFrom = index + 1;
+        }
+        return false;
     }
 
     private static IReadOnlyList<string> ReadJsonResources(JsonElement element)

@@ -19,26 +19,26 @@
         </StackPanel>
       </Grid>
 
-      <ItemsControl ItemsSource="{Binding Games}">
+      <ItemsControl ItemsSource="{Binding Games}" ClipToBounds="False">
         <ItemsControl.ItemTemplate>
           <DataTemplate x:DataType="vm:GameCardViewModel">
             <Grid Height="88" Margin="20,0,20,12" ClipToBounds="False" Panel.ZIndex="{Binding OptionsZIndex}"
-                  PointerPressed="OnGameCardPointerPressed">
-              <Border Classes="game-card" Classes.focused="{Binding IsFocusCard}"
-                      Opacity="{Binding FocusOpacity}">
-                <Border.Effect>
+                  Classes="game-card-frame-host" Classes.focused="{Binding IsFocusCard}"
+                  Opacity="{Binding FocusOpacity}" PointerPressed="OnGameCardPointerPressed">
+              <Grid.Effect>
                   <BlurEffect Radius="{Binding FocusBlurRadius}" />
-                </Border.Effect>
+              </Grid.Effect>
+              <Border Classes="game-card" Classes.focused="{Binding IsFocusCard}">
                 <Grid ColumnDefinitions="64,*,Auto,Auto,Auto" ColumnSpacing="12">
                   <Border Grid.ColumnSpan="5" Margin="120,-9,120,-9" ClipToBounds="True"
                           IsVisible="{Binding HasBanner}" IsHitTestVisible="False">
-                    <Image Source="{Binding Banner}" Stretch="UniformToFill" Opacity="0.7"
+                    <Image Source="{Binding Banner}" Stretch="UniformToFill" Opacity="1"
                            RenderOptions.BitmapInterpolationMode="HighQuality">
                       <Image.OpacityMask>
                         <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,0%">
                           <GradientStop Color="#00FFFFFF" Offset="0" />
-                          <GradientStop Color="#DDFFFFFF" Offset="0.3" />
-                          <GradientStop Color="#DDFFFFFF" Offset="0.7" />
+                          <GradientStop Color="#FFFFFFFF" Offset="0.3" />
+                          <GradientStop Color="#FFFFFFFF" Offset="0.7" />
                           <GradientStop Color="#00FFFFFF" Offset="1" />
                         </LinearGradientBrush>
                       </Image.OpacityMask>
@@ -73,6 +73,7 @@
 
                   <Button x:Name="OptionsButton" Grid.Column="2"
                           Classes="card-icon-button game-options-button dynamic-push"
+                          Classes.active="{Binding IsOptionsOpen}"
                           VerticalAlignment="Center"
                           Command="{Binding $parent[UserControl].DataContext.ToggleGameOptionsCommand}"
                           CommandParameter="{Binding}">
@@ -88,20 +89,23 @@
                     </Viewbox>
                   </Button>
 
-                  <Grid Grid.Column="3" Width="50" Height="36" VerticalAlignment="Center">
+                  <Grid Grid.Column="3" Width="50" Height="50" VerticalAlignment="Center">
                     <Border Classes="mod-library-entry-shell mod-library-entry-enabled"
                             IsVisible="{Binding IsUnrealEngine}" ClipToBounds="False">
                       <Button Classes="mod-library-entry-button dynamic-push"
-                              Width="50" Height="36"
+                              Width="50" Height="50"
                               Command="{Binding $parent[UserControl].DataContext.OpenModLibraryCommand}"
                               CommandParameter="{Binding}" VerticalAlignment="Center">
-                        <Viewbox Width="25" Height="25" HorizontalAlignment="Center" VerticalAlignment="Center">
-                          <Canvas Width="24" Height="24">
-                            <Path Data="M3,5 L9,5 L9,20 L3,20 Z M11,5 L15,5 L15,20 L11,20 Z M17,6 L21,7 L17,20 L13,20 Z"
-                                      Stroke="#FFB067" StrokeThickness="1.6"
-                                  StrokeLineCap="Round" StrokeJoin="Round" />
-                            <Path Data="M5,8 L7,8 M5,12 L7,12 M5,16 L7,16 M12,8 L14,8 M12,12 L14,12 M12,16 L14,16"
-                                      Stroke="#FFB067" StrokeThickness="1.2" StrokeLineCap="Round" />
+                        <Viewbox Width="29" Height="23" HorizontalAlignment="Center" VerticalAlignment="Center">
+                          <Canvas Width="27" Height="22">
+                            <Path Data="{StaticResource ModLibraryBookOutlineGeometry}" Stroke="#F58B29"
+                                  StrokeThickness="3.2" Opacity="0.36" StrokeLineCap="Round" StrokeJoin="Round" />
+                            <Path Data="{StaticResource ModLibraryBookMarksGeometry}" Stroke="#F58B29"
+                                  StrokeThickness="2.8" Opacity="0.32" StrokeLineCap="Round" StrokeJoin="Round" />
+                            <Path Data="{StaticResource ModLibraryBookOutlineGeometry}" Stroke="#FFD078"
+                                  StrokeThickness="1.45" StrokeLineCap="Round" StrokeJoin="Round" />
+                            <Path Data="{StaticResource ModLibraryBookMarksGeometry}" Stroke="#FFE4A0"
+                                  StrokeThickness="1.2" StrokeLineCap="Round" StrokeJoin="Round" />
                           </Canvas>
                         </Viewbox>
                       </Button>
@@ -109,16 +113,39 @@
                     <Border Classes="mod-library-entry-shell mod-library-entry-enabled"
                             IsVisible="{Binding IsGodotEngine}" ClipToBounds="False">
                       <Button Classes="mod-library-entry-button dynamic-push"
-                              Width="50" Height="36"
+                              Width="50" Height="50"
                               Command="{Binding $parent[UserControl].DataContext.OpenModLibraryCommand}"
                               CommandParameter="{Binding}" VerticalAlignment="Center">
-                        <Viewbox Width="25" Height="25" HorizontalAlignment="Center" VerticalAlignment="Center">
-                          <Canvas Width="24" Height="24">
-                            <Path Data="M3,5 L9,5 L9,20 L3,20 Z M11,5 L15,5 L15,20 L11,20 Z M17,6 L21,7 L17,20 L13,20 Z"
-                                  Stroke="#FFB067" StrokeThickness="1.6"
-                                  StrokeLineCap="Round" StrokeJoin="Round" />
-                            <Path Data="M5,8 L7,8 M5,12 L7,12 M5,16 L7,16 M12,8 L14,8 M12,16 L14,16"
-                                  Stroke="#FFB067" StrokeThickness="1.2" StrokeLineCap="Round" />
+                        <Viewbox Width="29" Height="23" HorizontalAlignment="Center" VerticalAlignment="Center">
+                          <Canvas Width="27" Height="22">
+                            <Path Data="{StaticResource ModLibraryBookOutlineGeometry}" Stroke="#F58B29"
+                                  StrokeThickness="3.2" Opacity="0.36" StrokeLineCap="Round" StrokeJoin="Round" />
+                            <Path Data="{StaticResource ModLibraryBookMarksGeometry}" Stroke="#F58B29"
+                                  StrokeThickness="2.8" Opacity="0.32" StrokeLineCap="Round" StrokeJoin="Round" />
+                            <Path Data="{StaticResource ModLibraryBookOutlineGeometry}" Stroke="#FFD078"
+                                  StrokeThickness="1.45" StrokeLineCap="Round" StrokeJoin="Round" />
+                            <Path Data="{StaticResource ModLibraryBookMarksGeometry}" Stroke="#FFE4A0"
+                                  StrokeThickness="1.2" StrokeLineCap="Round" StrokeJoin="Round" />
+                          </Canvas>
+                        </Viewbox>
+                      </Button>
+                    </Border>
+                    <Border Classes="mod-library-entry-shell mod-library-entry-enabled"
+                            IsVisible="{Binding IsUnityEngine}" ClipToBounds="False">
+                      <Button Classes="mod-library-entry-button dynamic-push"
+                              Width="50" Height="50"
+                              Command="{Binding $parent[UserControl].DataContext.OpenModLibraryCommand}"
+                              CommandParameter="{Binding}" VerticalAlignment="Center">
+                        <Viewbox Width="29" Height="23" HorizontalAlignment="Center" VerticalAlignment="Center">
+                          <Canvas Width="27" Height="22">
+                            <Path Data="{StaticResource ModLibraryBookOutlineGeometry}" Stroke="#F58B29"
+                                  StrokeThickness="3.2" Opacity="0.36" StrokeLineCap="Round" StrokeJoin="Round" />
+                            <Path Data="{StaticResource ModLibraryBookMarksGeometry}" Stroke="#F58B29"
+                                  StrokeThickness="2.8" Opacity="0.32" StrokeLineCap="Round" StrokeJoin="Round" />
+                            <Path Data="{StaticResource ModLibraryBookOutlineGeometry}" Stroke="#FFD078"
+                                  StrokeThickness="1.45" StrokeLineCap="Round" StrokeJoin="Round" />
+                            <Path Data="{StaticResource ModLibraryBookMarksGeometry}" Stroke="#FFE4A0"
+                                  StrokeThickness="1.2" StrokeLineCap="Round" StrokeJoin="Round" />
                           </Canvas>
                         </Viewbox>
                       </Button>
@@ -126,15 +153,14 @@
                     <Border Classes="mod-library-entry-shell mod-library-entry-disabled"
                             IsVisible="{Binding IsUnknownEngine}" ClipToBounds="False">
                       <Button Classes="mod-library-entry-button dynamic-push"
-                              Width="50" Height="36" IsEnabled="False"
+                              Width="50" Height="50" IsEnabled="False"
                               VerticalAlignment="Center">
-                        <Viewbox Width="23" Height="23" HorizontalAlignment="Center" VerticalAlignment="Center">
-                          <Canvas Width="24" Height="24">
-                            <Path Data="M3,5 L9,5 L9,20 L3,20 Z M11,5 L15,5 L15,20 L11,20 Z M17,6 L21,7 L17,20 L13,20 Z"
-                                      Stroke="#8B8B8B" StrokeThickness="1.6"
-                                  StrokeLineCap="Round" StrokeJoin="Round" />
-                            <Path Data="M5,8 L7,8 M5,12 L7,12 M5,16 L7,16 M12,8 L14,8 M12,12 L14,12 M12,16 L14,16"
-                                      Stroke="#8B8B8B" StrokeThickness="1.2" StrokeLineCap="Round" />
+                        <Viewbox Width="29" Height="23" HorizontalAlignment="Center" VerticalAlignment="Center">
+                          <Canvas Width="27" Height="22">
+                            <Path Data="{StaticResource ModLibraryBookOutlineGeometry}" Stroke="#8B8B8B"
+                                  StrokeThickness="1.6" StrokeLineCap="Round" StrokeJoin="Round" />
+                            <Path Data="{StaticResource ModLibraryBookMarksGeometry}" Stroke="#8B8B8B"
+                                  StrokeThickness="1.2" StrokeLineCap="Round" StrokeJoin="Round" />
                           </Canvas>
                         </Viewbox>
                       </Button>
@@ -142,6 +168,19 @@
                   </Grid>
                 </Grid>
               </Border>
+
+              <Border Classes="game-card-neon-frame" IsHitTestVisible="False" />
+              <Border Classes="game-card-inner-frame" Margin="5" IsHitTestVisible="False" />
+              <Border Classes="game-card-top-reflection" Height="1" Margin="14,6,14,0"
+                      VerticalAlignment="Top" IsHitTestVisible="False" />
+              <Border Classes="game-card-neon-highlight top glow" Height="5" Margin="12,-2,12,0"
+                      VerticalAlignment="Top" IsHitTestVisible="False" />
+              <Border Classes="game-card-neon-highlight bottom glow" Height="5" Margin="12,0,12,-2"
+                      VerticalAlignment="Bottom" IsHitTestVisible="False" />
+              <Border Classes="game-card-neon-highlight top" Height="1.5" Margin="14,0,14,0"
+                      VerticalAlignment="Top" IsHitTestVisible="False" />
+              <Border Classes="game-card-neon-highlight bottom" Height="1.5" Margin="14,0,14,0"
+                      VerticalAlignment="Bottom" IsHitTestVisible="False" />
 
               <Popup IsOpen="{Binding IsOptionsOpen, Mode=OneWay}" PlacementTarget="{Binding #OptionsButton}"
                      Placement="BottomEdgeAlignedRight" IsLightDismissEnabled="True"
@@ -154,7 +193,7 @@
                   </Transitions>
                 </Border.Transitions>
                 <StackPanel Spacing="2">
-                  <Button Classes="game-option-item dynamic-push" CommandParameter="{Binding}"
+                  <Button Classes="game-option-item game-card-option-item" CommandParameter="{Binding}"
                           Command="{Binding $parent[UserControl].DataContext.OpenEditGameModalCommand}">
                     <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
                       <Viewbox Width="16" Height="16">
@@ -167,7 +206,7 @@
                       <TextBlock Text="Edytuj grę" Foreground="{StaticResource BlueBrush}" VerticalAlignment="Center" />
                     </StackPanel>
                   </Button>
-                  <Button Classes="game-option-item dynamic-push" CommandParameter="{Binding}"
+                  <Button Classes="game-option-item game-card-option-item" CommandParameter="{Binding}"
                           Command="{Binding $parent[UserControl].DataContext.OpenGameFolderCommand}">
                     <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
                       <Viewbox Width="16" Height="16">
@@ -179,7 +218,7 @@
                       <TextBlock Text="Otwórz folder instalacji" Foreground="{StaticResource BlueBrush}" VerticalAlignment="Center" />
                     </StackPanel>
                   </Button>
-                  <Button Classes="game-option-item destructive-option dynamic-push"
+                  <Button Classes="game-option-item game-card-option-item destructive-option"
                           CommandParameter="{Binding}"
                           Command="{Binding $parent[UserControl].DataContext.OpenDeleteConfirmationCommand}">
                     <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">

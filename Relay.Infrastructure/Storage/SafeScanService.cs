@@ -12,19 +12,25 @@ public sealed class SafeScanService : ISafeScanService
     private readonly IModLibraryService _library;
     private readonly IRelayShieldService _shield;
     private readonly IModShieldResults _results;
+    private readonly IRunningGameDetector _runningGameDetector;
+    private readonly IGameOperationState? _gameOperations;
 
     public SafeScanService(
         AppDataPaths paths,
         IModRepository mods,
         IModLibraryService library,
         IRelayShieldService shield,
-        IModShieldResults? results = null)
+        IModShieldResults? results = null,
+        IRunningGameDetector? runningGameDetector = null,
+        IGameOperationState? gameOperations = null)
     {
         _paths = paths;
         _mods = mods;
         _library = library;
         _shield = shield;
         _results = results ?? new ModShieldResults(paths);
+        _runningGameDetector = runningGameDetector ?? new RunningGameDetector();
+        _gameOperations = gameOperations;
     }
 
     public event EventHandler<SafeScanProgress>? ProgressChanged;
@@ -35,24 +41,38 @@ public sealed class SafeScanService : ISafeScanService
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(game);
+        ArgumentNullException.ThrowIfNull(mods);
         if (mods.Any(mod => mod.GameId != game.Id))
             throw new ArgumentException("All mods must belong to the scanned game.", nameof(mods));
+        if (await HasPendingRecoveryAsync(game.Id, cancellationToken))
+            throw new InvalidOperationException(
+                "Poprzedni Safe Scan wymaga wyjaśnienia stanu odzyskiwania przed rozpoczęciem kolejnego skanowania.");
+        if (await _runningGameDetector.IsRunningAsync(game, cancellationToken))
+            throw new InvalidOperationException(
+                "Zamknij uruchomioną grę przed rozpoczęciem Safe Scan.");
+        using var operation = _gameOperations?.BeginOperation(game.Id);
         _paths.EnsureDirectories();
         await using var connection = await OpenAsync(cancellationToken);
         await EnsureTableAsync(connection, cancellationToken);
 
         var active = mods
             .Where(mod => mod.Status.Equals("AKTYWNY", StringComparison.OrdinalIgnoreCase))
+            .OrderBy(mod => mod.ModType.StartsWith("Relay Managed Loader:", StringComparison.OrdinalIgnoreCase)
+                ? 1
+                : 0)
             .ToList();
         var sessionId = Guid.NewGuid();
         await SaveSessionAsync(connection, sessionId, game, active, [], [], "STARTED", cancellationToken);
         Report(2, 0, mods.Count, "Zapisano punkt odzyskiwania Safe Scan.");
 
-        var activeResults = new Dictionary<Guid, Mod>();
-        foreach (var mod in active)
+        foreach (var mod in active.OrderBy(mod => mod.ModType.StartsWith(
+                     "Relay Managed Loader:",
+                     StringComparison.OrdinalIgnoreCase)
+                 ? 1
+                 : 0))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var result = await _library.DisableAsync(mod, cancellationToken);
+            var result = await _library.WithdrawForSafeScanAsync(mod, cancellationToken);
             var updated = mod with
             {
                 Status = result.Status,
@@ -63,26 +83,21 @@ public sealed class SafeScanService : ISafeScanService
                 ErrorMessage = result.ErrorMessage
             };
             await _mods.UpsertAsync(updated, cancellationToken);
-            activeResults[mod.Id] = updated;
-        }
-
-        var withdrawalFailed = activeResults.Values
-            .Where(mod => !mod.Status.Equals("WYŁĄCZONY", StringComparison.OrdinalIgnoreCase))
-            .Select(mod => mod.Id)
-            .ToList();
-        if (withdrawalFailed.Count > 0)
-        {
-            await SaveSessionAsync(
-                connection,
-                sessionId,
-                game,
-                active,
-                [],
-                withdrawalFailed,
-                "RECOVERY_REQUIRED",
-                cancellationToken);
-            throw new InvalidOperationException(
-                "Nie udało się bezpiecznie wycofać wszystkich aktywnych modów. Safe Scan został zatrzymany.");
+            if (!updated.Status.Equals("WYŁĄCZONY", StringComparison.OrdinalIgnoreCase))
+            {
+                await SaveSessionAsync(
+                    connection,
+                    sessionId,
+                    game,
+                    active,
+                    [],
+                    [mod.Id],
+                    "RECOVERY_REQUIRED",
+                    cancellationToken);
+                throw new InvalidOperationException(
+                    $"Nie udało się bezpiecznie wycofać moda {mod.Name}. Safe Scan został zatrzymany. "
+                    + (result.ErrorMessage ?? "Stan wdrożenia wymaga sprawdzenia."));
+            }
         }
 
         await SaveSessionAsync(connection, sessionId, game, active, [], [], "DEPLOYMENTS_WITHDRAWN", cancellationToken);
@@ -120,7 +135,7 @@ public sealed class SafeScanService : ISafeScanService
             {
                 var scan = await _shield.ScanAsync(mod.ArchivePath, cancellationToken, game.Id, mod.Id);
                 RelayShieldScanResult? workScan = null;
-                var workPath = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(mod.ArchivePath))!, "_work");
+                var workPath = ModLibraryService.GetWorkDirectory(mod.ArchivePath, ModLibraryService.IsManagedLoaderMod(mod));
                 if (scan.Status.Equals("CLEAN", StringComparison.OrdinalIgnoreCase)
                     && scan.ExitCode == 0 && scan.ThreatCount == 0 && scan.DetectedThreats.Count == 0
                     && Directory.Exists(workPath)
@@ -186,7 +201,11 @@ public sealed class SafeScanService : ISafeScanService
             cancellationToken);
 
         var restoredIds = new List<string>();
-        foreach (var mod in active)
+        foreach (var mod in active.OrderBy(mod => mod.ModType.StartsWith(
+                     "Relay Managed Loader:",
+                     StringComparison.OrdinalIgnoreCase)
+                 ? 0
+                 : 1))
         {
             if (!cleanIds.Contains(mod.Id))
                 continue;
@@ -209,7 +228,7 @@ public sealed class SafeScanService : ISafeScanService
                     "SCAN_COMPLETE", cancellationToken);
                 continue;
             }
-            var result = await _library.InstallAsync(mod, game.InstallPath, null, cancellationToken);
+            var result = await RestoreModAsync(mod, game.InstallPath, cancellationToken);
             var updated = mod with
             {
                 Status = result.Status,
@@ -278,17 +297,32 @@ public sealed class SafeScanService : ISafeScanService
         }
         await reader.DisposeAsync();
 
+        var unresolvedSessions = new List<Guid>();
         foreach (var session in sessions)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (session.State.Equals("RECOVERY_REQUIRED", StringComparison.OrdinalIgnoreCase)
+                || (session.State.Equals("STARTED", StringComparison.OrdinalIgnoreCase)
+                    && session.Active.Count > 0))
+            {
+                unresolvedSessions.Add(session.GameId);
+                continue;
+            }
+            using var operation = _gameOperations?.BeginOperation(session.GameId);
             var mods = await _mods.GetByGameAsync(session.GameId, cancellationToken);
-            foreach (var mod in mods.Where(mod => session.Active.Contains(mod.Id)))
+            foreach (var mod in mods
+                         .Where(mod => session.Active.Contains(mod.Id))
+                         .OrderBy(mod => mod.ModType.StartsWith(
+                             "Relay Managed Loader:",
+                             StringComparison.OrdinalIgnoreCase)
+                             ? 0
+                             : 1))
             {
                 if (session.Clean.Contains(mod.Id) &&
                     session.State.Equals("SCAN_COMPLETE", StringComparison.OrdinalIgnoreCase) &&
                     (await _results.GetSummaryAsync(session.GameId, [mod], cancellationToken)).Clean == 1)
                 {
-                    var result = await _library.InstallAsync(mod, session.InstallPath, null, cancellationToken);
+                    var result = await RestoreModAsync(mod, session.InstallPath, cancellationToken);
                     await _mods.UpsertAsync(mod with
                     {
                         Status = result.Status,
@@ -316,6 +350,51 @@ public sealed class SafeScanService : ISafeScanService
             complete.Parameters.AddWithValue("$id", session.Id.ToString("D"));
             await complete.ExecuteNonQueryAsync(cancellationToken);
         }
+
+        if (unresolvedSessions.Count > 0)
+        {
+            throw new InvalidOperationException(
+                "Safe Scan nie może potwierdzić bezpiecznego wycofania wszystkich wdrożeń. "
+                + "Stan odzyskiwania pozostaje otwarty dla gier: "
+                + string.Join(", ", unresolvedSessions.Select(id => id.ToString("D")))
+                + ". Sprawdź szczegóły błędów modów i nie zmieniaj ręcznie plików gry.");
+        }
+    }
+
+    public async Task<bool> HasPendingRecoveryAsync(
+        Guid gameId,
+        CancellationToken cancellationToken = default)
+    {
+        if (!File.Exists(_paths.ShieldDatabasePath))
+            return false;
+
+        var connectionString = new SqliteConnectionStringBuilder
+        {
+            DataSource = _paths.ShieldDatabasePath,
+            Mode = SqliteOpenMode.ReadOnly
+        }.ToString();
+        await using var connection = new SqliteConnection(connectionString);
+        await connection.OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT EXISTS(
+                SELECT 1
+                FROM sqlite_master
+                WHERE type = 'table' AND name = 'SafeScanSessions'
+            );
+            """;
+        if (Convert.ToInt64(await command.ExecuteScalarAsync(cancellationToken)) == 0)
+            return false;
+
+        command.CommandText = """
+            SELECT EXISTS(
+                SELECT 1
+                FROM SafeScanSessions
+                WHERE GameId = $gameId AND State != 'COMPLETED'
+            );
+            """;
+        command.Parameters.AddWithValue("$gameId", gameId.ToString("D"));
+        return Convert.ToInt64(await command.ExecuteScalarAsync(cancellationToken)) != 0;
     }
 
     private async Task SaveSessionAsync(
@@ -388,14 +467,51 @@ public sealed class SafeScanService : ISafeScanService
     {
         try
         {
-            return JsonSerializer.Deserialize<List<string>>(json)?
-                .Select(Guid.Parse)
-                .ToList() ?? [];
+            var ids = JsonSerializer.Deserialize<List<string>>(json)
+                ?? throw new InvalidDataException("Safe Scan recovery state contains no mod ID list.");
+            var parsed = new List<Guid>(ids.Count);
+            foreach (var id in ids)
+            {
+                if (!Guid.TryParse(id, out var parsedId))
+                    throw new InvalidDataException("Safe Scan recovery state contains an invalid mod ID.");
+                parsed.Add(parsedId);
+            }
+            return parsed;
         }
-        catch
+        catch (JsonException exception)
         {
-            return [];
+            throw new InvalidDataException("Safe Scan recovery state is corrupted.", exception);
         }
+    }
+
+    private Task<ModImportResult> RestoreModAsync(
+        Mod mod,
+        string installPath,
+        CancellationToken cancellationToken)
+    {
+        if (mod.ModType.StartsWith("Relay Managed Loader:", StringComparison.OrdinalIgnoreCase))
+        {
+            IReadOnlyCollection<string> deploymentPaths;
+            if (string.IsNullOrWhiteSpace(mod.DeploymentFilesJson))
+            {
+                deploymentPaths = [];
+            }
+            else
+            {
+                var deployments = JsonSerializer.Deserialize<List<ModDeploymentFile>>(
+                    mod.DeploymentFilesJson)
+                    ?? throw new InvalidDataException("Rejestr plików loadera jest pusty lub nieprawidłowy.");
+                deploymentPaths = deployments.Select(item => item.DestinationPath).ToArray();
+            }
+
+            return _library.InstallManagedLoaderAsync(
+                mod,
+                installPath,
+                deploymentPaths,
+                cancellationToken);
+        }
+
+        return _library.InstallAsync(mod, installPath, null, cancellationToken);
     }
 
     private void Report(int percent, int processed, int total, string description)

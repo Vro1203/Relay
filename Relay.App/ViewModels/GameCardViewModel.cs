@@ -7,7 +7,8 @@ namespace Relay.App.ViewModels;
 public sealed partial class GameCardViewModel : ObservableObject
 {
     private Bitmap? _icon;
-    private bool _iconLoaded;
+    private bool _iconLoadAttempted;
+    private bool _bannerLoadAttempted;
 
     public GameCardViewModel(Game game)
     {
@@ -50,6 +51,7 @@ public sealed partial class GameCardViewModel : ObservableObject
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsUnrealEngine))]
+    [NotifyPropertyChangedFor(nameof(IsUnityEngine))]
     [NotifyPropertyChangedFor(nameof(IsGodotEngine))]
     [NotifyPropertyChangedFor(nameof(IsUnknownEngine))]
     private string _engineStatus = "NK";
@@ -77,41 +79,60 @@ public sealed partial class GameCardViewModel : ObservableObject
 
     public int OptionsZIndex => IsOptionsOpen ? 20 : 0;
     public double OptionsMenuOpacity => IsOptionsOpen ? 1 : 0;
-    public bool HasIcon => !string.IsNullOrWhiteSpace(IconPath) && File.Exists(IconPath);
+    public bool HasIcon => _icon is not null;
     public bool HasBanner => Banner is not null;
     public bool IsUnrealEngine => string.Equals(EngineStatus, "UE", StringComparison.OrdinalIgnoreCase);
     public bool IsGodotEngine => string.Equals(EngineStatus, "GE", StringComparison.OrdinalIgnoreCase);
-    public bool IsUnknownEngine => !IsUnrealEngine && !IsGodotEngine;
+    public bool IsUnityEngine => string.Equals(EngineStatus, "UN", StringComparison.OrdinalIgnoreCase);
+    public bool IsUnknownEngine => !IsUnrealEngine && !IsGodotEngine && !IsUnityEngine;
 
     public Bitmap? Icon
+        => _icon;
+
+    public bool TryBeginIconLoad()
     {
-        get
-        {
-            if (_iconLoaded)
-            {
-                return _icon;
-            }
+        if (_iconLoadAttempted || _icon is not null || string.IsNullOrWhiteSpace(IconPath))
+            return false;
+        _iconLoadAttempted = true;
+        return true;
+    }
 
-            _iconLoaded = true;
-            if (HasIcon)
-            {
-                using var stream = File.OpenRead(IconPath!);
-                _icon = new Bitmap(stream);
-            }
+    public void SetIcon(Bitmap? icon)
+    {
+        if (ReferenceEquals(_icon, icon))
+            return;
+        _icon?.Dispose();
+        _icon = icon;
+        OnPropertyChanged(nameof(Icon));
+        OnPropertyChanged(nameof(HasIcon));
+    }
 
-            return _icon;
-        }
+    public bool TryBeginBannerLoad()
+    {
+        if (_bannerLoadAttempted || Banner is not null)
+            return false;
+        _bannerLoadAttempted = true;
+        return true;
     }
 
     public void Update(Game game)
     {
         ArgumentNullException.ThrowIfNull(game);
-        if (Model is not null &&
+        var bannerIdentityChanged = Model is not null &&
             (!string.Equals(Model.SourceAppId, game.SourceAppId, StringComparison.Ordinal) ||
-             !string.Equals(Model.Platform, game.Platform, StringComparison.OrdinalIgnoreCase)))
+             !string.Equals(Model.Platform, game.Platform, StringComparison.OrdinalIgnoreCase));
+        var iconPathChanged = Model is not null &&
+            !string.Equals(IconPath, game.IconPath, StringComparison.OrdinalIgnoreCase);
+        if (bannerIdentityChanged)
         {
             Banner?.Dispose();
             Banner = null;
+            _bannerLoadAttempted = false;
+        }
+        if (iconPathChanged)
+        {
+            SetIcon(null);
+            _iconLoadAttempted = false;
         }
         Model = game;
         Id = game.Id;
@@ -128,9 +149,6 @@ public sealed partial class GameCardViewModel : ObservableObject
         IsLocationMissing = !Directory.Exists(game.InstallPath) ||
                             (!string.IsNullOrWhiteSpace(game.ExecutablePath) &&
                              !File.Exists(game.ExecutablePath));
-        _icon?.Dispose();
-        _icon = null;
-        _iconLoaded = false;
         OnPropertyChanged(nameof(Icon));
         OnPropertyChanged(nameof(HasIcon));
     }

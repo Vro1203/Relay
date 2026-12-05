@@ -24,6 +24,7 @@ public sealed partial class MainWindow : Window
     {
         ViewModel?.StopRunningGameMonitor();
         ViewModel?.StopModScanMonitor();
+        ViewModel?.StopBackgroundVerification();
         ViewModel?.StopGameArtwork();
         _bannerCancellation.Cancel();
         _bannerCancellation.Dispose();
@@ -95,15 +96,24 @@ public sealed partial class MainWindow : Window
 
     private void OnNotificationsButtonClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
     {
-        NotificationsPopup.IsOpen = !NotificationsPopup.IsOpen;
-        ViewModel?.SetNotificationsOpen(NotificationsPopup.IsOpen);
-        if (!NotificationsPopup.IsOpen)
-            ViewModel?.SetNotificationsOpen(false);
+        ViewModel?.SetNotificationsOpen(!NotificationsPopup.IsOpen);
     }
 
     private void OnNotificationsPopupClosed(object? sender, EventArgs e)
     {
         ViewModel?.SetNotificationsOpen(false);
         NotificationsPopup.IsOpen = false;
+    }
+
+    private void OnDeploymentRecoveryButtonClick(
+        object? sender,
+        Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        var command = ViewModel?.OpenDeploymentRecoveryConfirmationCommand;
+        if (command?.CanExecute(null) != true)
+            return;
+
+        command.Execute(null);
+        e.Handled = true;
     }
 }

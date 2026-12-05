@@ -9,5 +9,8 @@ public interface ISafeScanService
         Game game,
         IReadOnlyList<Mod> mods,
         CancellationToken cancellationToken = default);
+    Task<bool> HasPendingRecoveryAsync(
+        Guid gameId,
+        CancellationToken cancellationToken = default);
     Task RecoverInterruptedSessionsAsync(CancellationToken cancellationToken = default);
 }

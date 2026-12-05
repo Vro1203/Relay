@@ -18,6 +18,9 @@ public sealed record ModDeploymentFile
 public sealed record ModImportResult
 {
     public Guid ModId { get; init; } = Guid.NewGuid();
+    public bool? RollbackCompleted { get; init; }
+    public bool RequiresFileReplacementConfirmation { get; init; }
+    public IReadOnlyList<string> ExistingFiles { get; init; } = [];
     public required string Name { get; init; }
     public required string ArchivePath { get; init; }
     public required long ArchiveSize { get; init; }
@@ -29,6 +32,9 @@ public sealed record ModImportResult
     public IReadOnlyList<ModDeploymentFile> DeploymentFiles { get; init; } = [];
     public string DeploymentMethod { get; init; } = "Nieznana";
     public string? ErrorMessage { get; init; }
+    public ModIdentity? Identity { get; init; }
+    public string? CompatibilityMessage { get; init; }
+    public UnityModRecognition? UnityRecognition { get; init; }
     public RelayShieldScanResult? ArchiveScan { get; init; }
     public RelayShieldScanResult? ExtractedScan { get; init; }
 }
@@ -46,22 +52,55 @@ public interface IModLibraryService
         Mod mod,
         string installPath,
         CancellationToken cancellationToken = default);
+    Task<ModIdentity> AnalyzeIdentityAsync(
+        Game game,
+        Mod mod,
+        CancellationToken cancellationToken = default);
+    bool IsIdentityCurrent(Mod mod);
+    Task<ModDeploymentVerificationResult> VerifyDeploymentStateAsync(
+        Game game,
+        IReadOnlyList<Mod> mods,
+        CancellationToken cancellationToken = default);
+    Task<ModDeploymentRecoveryResult> RecoverOrphanedDeploymentAsync(
+        Game game,
+        Guid orphanModId,
+        string destinationPath,
+        CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<ModInstallRecoveryResult>> RecoverInterruptedInstallsAsync(
+        CancellationToken cancellationToken = default);
     Task<ModImportResult> ImportAsync(
         Guid gameId,
         string gameName,
         string installPath,
         string archivePath,
         CancellationToken cancellationToken = default);
+    Task<ModImportResult> ImportLoaderPackageAsync(
+        Guid gameId,
+        string gameName,
+        string installPath,
+        string archivePath,
+        Guid modId,
+        CancellationToken cancellationToken = default);
 
     string FindPakDirectory(string installPath);
     string FindGodotModDirectory(string installPath);
+    string FindUnityModDirectory(string installPath);
     GodotModLoaderStatus DetectGodotModLoader(string installPath);
+    BepInExInstallation DetectBepInEx(string installPath, string? executablePath = null);
     Task<ModImportResult> InstallAsync(
         Mod mod,
         string installPath,
         string? targetDirectory = null,
         CancellationToken cancellationToken = default);
+    Task<ModImportResult> InstallManagedLoaderAsync(
+        Mod mod,
+        string installPath,
+        IReadOnlyCollection<string> confirmedExistingFiles,
+        CancellationToken cancellationToken = default);
     Task<ModImportResult> DisableAsync(
+        Mod mod,
+        CancellationToken cancellationToken = default);
+    Task<ModImportResult> WithdrawForSafeScanAsync(
         Mod mod,
         CancellationToken cancellationToken = default);
 }

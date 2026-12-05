@@ -98,7 +98,9 @@ public sealed class GameIconService(AppDataPaths paths, IOperationLogger logger,
                 continue;
             }
 
-            var score = OperatingSystem.IsWindows() ? TryScore(candidate) : 0;
+            var score = OperatingSystem.IsWindows()
+                ? await TryScoreAsync(candidate, cancellationToken).ConfigureAwait(false)
+                : 0;
             if (score > bestScore)
             {
                 best = candidate;
@@ -122,6 +124,10 @@ public sealed class GameIconService(AppDataPaths paths, IOperationLogger logger,
             return double.MinValue / 2;
         }
     }
+
+    [SupportedOSPlatform("windows")]
+    private static Task<double> TryScoreAsync(byte[] bytes, CancellationToken cancellationToken) =>
+        Task.Run(() => TryScore(bytes), cancellationToken);
 
     private async Task<IReadOnlyList<string>> GetScreenshotUrlsAsync(uint appId, CancellationToken cancellationToken)
     {
