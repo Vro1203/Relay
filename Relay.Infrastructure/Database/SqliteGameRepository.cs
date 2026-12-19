@@ -10,7 +10,8 @@ public sealed class SqliteGameRepository(AppDataPaths paths) : IGameRepository
     private string ConnectionString => new SqliteConnectionStringBuilder
     {
         DataSource = paths.DatabasePath,
-        Mode = SqliteOpenMode.ReadWriteCreate
+        Mode = SqliteOpenMode.ReadWriteCreate,
+        DefaultTimeout = 5
     }.ToString();
 
     public async Task<IReadOnlyList<Game>> GetAllAsync(CancellationToken cancellationToken = default)
@@ -167,7 +168,7 @@ public sealed class SqliteGameRepository(AppDataPaths paths) : IGameRepository
     private async Task<SqliteConnection> OpenConnectionAsync(CancellationToken cancellationToken)
     {
         paths.EnsureDirectories();
-        var connection = new SqliteConnection(ConnectionString);
+        var connection = Relay.Infrastructure.Database.SqliteConnectionFactory.Create(ConnectionString);
         try
         {
             await connection.OpenAsync(cancellationToken);

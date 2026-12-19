@@ -8,6 +8,11 @@ public interface IModDependencyGraphService
         Guid gameId,
         CancellationToken cancellationToken = default);
 
+    Task<ModDependencyGraph> GetGraphForPlannedModsAsync(
+        Guid gameId,
+        IReadOnlyList<Mod> plannedMods,
+        CancellationToken cancellationToken = default);
+
     Task<ModDependencyGraphTraversal> GetDependenciesAsync(
         Guid gameId,
         Guid modId,

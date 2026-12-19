@@ -8,6 +8,81 @@ namespace Relay.Tests.Infrastructure;
 public sealed class ModCompatibilityTests
 {
     [Fact]
+    public async Task RefreshAsync_PotentialConflictWarnsAndConfirmedConflictIncompatibility()
+    {
+        var gameId = Guid.NewGuid();
+        var first = CreateMod(gameId, "First", "AKTYWNY");
+        var second = CreateMod(gameId, "Second", "AKTYWNY");
+        var checks = new[]
+        {
+            CreateCheck(gameId, first.Id, ModDependencyCheckStatus.Satisfied, ModDependencyKind.Required),
+            CreateCheck(gameId, second.Id, ModDependencyCheckStatus.Satisfied, ModDependencyKind.Required)
+        };
+        var loadOrder = CreateLoadOrder(gameId, [first.Id, second.Id]);
+        var service = new ModCompatibilityService(new FixedCompatibilityRepository());
+
+        var potential = await service.EvaluateAsync(
+            CreateGame(gameId),
+            [first, second],
+            checks,
+            loadOrder,
+            conflictCheck: new ModConflictCheckRecord
+            {
+                GameId = gameId,
+                Status = ModConflictCheckStatus.Potential,
+                Findings =
+                [
+                    new ModConflictCheckFinding
+                    {
+                        EdgeId = Guid.NewGuid(),
+                        ModIds = [first.Id, second.Id],
+                        State = ModConflictState.PotentialConflict,
+                        Reason = "Potential",
+                        Severity = ModConflictSeverity.Medium,
+                        Confidence = ModConflictConfidence.Medium,
+                        Source = "Test",
+                        Scope = ModConflictScope.Current,
+                        IsActiveConflict = true
+                    }
+                ],
+                CheckedAt = DateTimeOffset.UtcNow,
+                Snapshot = "test"
+            });
+        Assert.Equal(ModCompatibilityState.Warning, potential.State);
+        Assert.Equal(100, potential.Percent);
+
+        var confirmed = await service.EvaluateAsync(
+            CreateGame(gameId),
+            [first, second],
+            checks,
+            loadOrder,
+            conflictCheck: new ModConflictCheckRecord
+            {
+                GameId = gameId,
+                Status = ModConflictCheckStatus.Confirmed,
+                Findings =
+                [
+                    new ModConflictCheckFinding
+                    {
+                        EdgeId = Guid.NewGuid(),
+                        ModIds = [first.Id, second.Id],
+                        State = ModConflictState.FileConflict,
+                        Reason = "Confirmed",
+                        Severity = ModConflictSeverity.Major,
+                        Confidence = ModConflictConfidence.High,
+                        Source = "Test",
+                        Scope = ModConflictScope.Current,
+                        IsActiveConflict = true
+                    }
+                ],
+                CheckedAt = DateTimeOffset.UtcNow,
+                Snapshot = "test"
+            });
+        Assert.Equal(ModCompatibilityState.Incompatible, confirmed.State);
+        Assert.Equal(0, confirmed.PositivelyVerifiedMods);
+    }
+
+    [Fact]
     public async Task RefreshAsync_CountsOptionalMissingAsVerified()
     {
         var gameId = Guid.NewGuid();

@@ -16,7 +16,8 @@ public sealed class FileOperationLogger(AppDataPaths paths) : IOperationLogger
         try
         {
             paths.EnsureDirectories();
-            var line = $"{DateTimeOffset.UtcNow:O} [{level}] {message}{Environment.NewLine}";
+            var safeMessage = DiagnosticTextSanitizer.Sanitize(message);
+            var line = $"{DateTimeOffset.UtcNow:O} [{level}] {safeMessage}{Environment.NewLine}";
             await File.AppendAllTextAsync(paths.LogPath, line, cancellationToken);
         }
         finally

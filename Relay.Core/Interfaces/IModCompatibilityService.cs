@@ -10,6 +10,7 @@ public interface IModCompatibilityService
         IReadOnlyList<ModDependencyCheckRecord>? dependencyChecks,
         ModLoadOrderRecord? loadOrder,
         IReadOnlySet<Guid>? staleIdentityModIds = null,
+        ModConflictCheckRecord? conflictCheck = null,
         CancellationToken cancellationToken = default);
 
     Task<ModCompatibilityRecord> RefreshAsync(
@@ -18,6 +19,7 @@ public interface IModCompatibilityService
         IReadOnlyList<ModDependencyCheckRecord>? dependencyChecks,
         ModLoadOrderRecord? loadOrder,
         IReadOnlySet<Guid>? staleIdentityModIds = null,
+        ModConflictCheckRecord? conflictCheck = null,
         CancellationToken cancellationToken = default);
 
     Task<ModCompatibilityRecord?> GetCurrentAsync(

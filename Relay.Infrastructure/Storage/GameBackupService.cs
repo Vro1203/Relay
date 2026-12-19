@@ -6,7 +6,9 @@ using Relay.Core.Models;
 
 namespace Relay.Infrastructure.Storage;
 
-public sealed class GameBackupService(AppDataPaths paths) : IGameBackupService
+public sealed class GameBackupService(
+    AppDataPaths paths,
+    IOperationLogger? logger = null) : IGameBackupService
 {
     private const string ManifestFileName = ".relay-backup-manifest.json";
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
@@ -67,6 +69,13 @@ public sealed class GameBackupService(AppDataPaths paths) : IGameBackupService
             ModLibraryService.EnsureNoReparsePoints(gameFolder, backupPath);
 
             var manifest = await ReadManifestAsync(gameFolder, game.Id, cancellationToken);
+            if (!string.IsNullOrWhiteSpace(manifest.InstallPath)
+                && !SameDirectoryPath(manifest.InstallPath, fullGamePath))
+            {
+                throw new IOException(
+                    "Katalog kopii jest powiązany z inną lokalizacją gry; Relay nie użyje ani nie zmieni tych kopii.");
+            }
+
             var manifestPath = Path.Combine(gameFolder, ManifestFileName);
             var manifestKey = NormalizeManifestPath(relativePath);
             if (manifest.Files.TryGetValue(manifestKey, out var existingRecord))
@@ -127,6 +136,30 @@ public sealed class GameBackupService(AppDataPaths paths) : IGameBackupService
                 "BackupManifestInvalid",
                 Path.Combine(gameFolder, ManifestFileName),
                 $"Nie można odczytać manifestu kopii: {exception.Message}"));
+            return issues;
+        }
+
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(manifest.InstallPath)
+                && !SameDirectoryPath(manifest.InstallPath, game.InstallPath))
+            {
+                issues.Add(CreateIssue(
+                    game,
+                    "BackupInstallPathChanged",
+                    gameFolder,
+                    "Katalog kopii należy do innej lokalizacji gry; kopie nie zostały uznane za aktualne."));
+                return issues;
+            }
+        }
+        catch (Exception exception) when (
+            exception is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            issues.Add(CreateIssue(
+                game,
+                "BackupManifestInvalid",
+                Path.Combine(gameFolder, ManifestFileName),
+                $"Manifest kopii zawiera nieprawidłową ścieżkę instalacji: {exception.Message}"));
             return issues;
         }
 
@@ -444,7 +477,7 @@ public sealed class GameBackupService(AppDataPaths paths) : IGameBackupService
         };
     }
 
-    private static async Task<GameBackupRecord> CopyAndHashAsync(
+    private async Task<GameBackupRecord> CopyAndHashAsync(
         string sourcePath,
         string backupPath,
         CancellationToken cancellationToken)
@@ -509,7 +542,7 @@ public sealed class GameBackupService(AppDataPaths paths) : IGameBackupService
         }
         finally
         {
-            TryDeleteTemporaryFile(temporaryPath);
+            await TemporaryPathCleanup.DeleteFileAsync(temporaryPath, "game-backup", logger);
         }
     }
 
@@ -532,7 +565,7 @@ public sealed class GameBackupService(AppDataPaths paths) : IGameBackupService
         }
     }
 
-    private static async Task WriteManifestAsync(
+    private async Task WriteManifestAsync(
         string manifestPath,
         GameBackupManifest manifest,
         CancellationToken cancellationToken)
@@ -558,7 +591,7 @@ public sealed class GameBackupService(AppDataPaths paths) : IGameBackupService
         }
         finally
         {
-            TryDeleteTemporaryFile(temporaryPath);
+            await TemporaryPathCleanup.DeleteFileAsync(temporaryPath, "game-backup manifest", logger);
         }
     }
 
@@ -634,6 +667,12 @@ public sealed class GameBackupService(AppDataPaths paths) : IGameBackupService
         return IsSafeRelativePath(relativePath);
     }
 
+    private static bool SameDirectoryPath(string firstPath, string secondPath) =>
+        string.Equals(
+            Path.TrimEndingDirectorySeparator(Path.GetFullPath(firstPath)),
+            Path.TrimEndingDirectorySeparator(Path.GetFullPath(secondPath)),
+            PathComparison);
+
     private static bool IsSafeRelativePath(string relativePath) =>
         !Path.IsPathRooted(relativePath)
         && !relativePath.Equals(".", PathComparison)
@@ -667,17 +706,6 @@ public sealed class GameBackupService(AppDataPaths paths) : IGameBackupService
 
     private static StringComparer PathComparer() =>
         OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
-
-    private static void TryDeleteTemporaryFile(string path)
-    {
-        try
-        {
-            if (File.Exists(path))
-                File.Delete(path);
-        }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
-    }
 
     private sealed class GameBackupManifest
     {

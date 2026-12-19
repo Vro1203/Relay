@@ -1,5 +1,7 @@
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Threading;
 using Relay.App.ViewModels;
 
 namespace Relay.App.Views;
@@ -9,6 +11,19 @@ public sealed partial class AddGameModalView : UserControl
     public AddGameModalView() => InitializeComponent();
 
     private MainWindowViewModel? ViewModel => DataContext as MainWindowViewModel;
+
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        base.OnPropertyChanged(change);
+        if (change.Property == IsVisibleProperty && change.GetNewValue<bool>())
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (IsEffectivelyVisible)
+                    GameNameInput.Focus();
+            }, DispatcherPriority.Loaded);
+        }
+    }
 
     private void OnCatalogKeyDown(object? sender, KeyEventArgs e)
     {

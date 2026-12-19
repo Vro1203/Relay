@@ -11,20 +11,20 @@
       <TextBlock Text="Zarządzaj aplikacją Relay" Classes="muted" FontSize="13" />
     </StackPanel>
 
-    <Border Grid.Row="1" Classes="settings-tabs glass-surface" Margin="0,0,0,16">
+    <Border Grid.Row="1" Classes="settings-tabs" Margin="0,0,0,16">
       <ScrollViewer HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled">
       <StackPanel Orientation="Horizontal" Spacing="6">
-        <Button Classes="nav-button dynamic-push" Classes.selected="{Binding IsAppearanceCategory}"
+        <Button Classes="nav-button dynamic-push settings-tab-nav" Classes.selected="{Binding IsAppearanceCategory}"
                 Content="Wygląd" Command="{Binding SelectSettingsCategoryCommand}" CommandParameter="Wygląd" />
-        <Button Classes="nav-button dynamic-push" Classes.selected="{Binding IsAnimationCategory}"
+        <Button Classes="nav-button dynamic-push settings-tab-nav" Classes.selected="{Binding IsAnimationCategory}"
                 Content="Animacje" Command="{Binding SelectSettingsCategoryCommand}" CommandParameter="Animacje" />
-        <Button Classes="nav-button dynamic-push" Classes.selected="{Binding IsLanguageCategory}"
+        <Button Classes="nav-button dynamic-push settings-tab-nav" Classes.selected="{Binding IsLanguageCategory}"
                 Content="Język" Command="{Binding SelectSettingsCategoryCommand}" CommandParameter="Język" />
-        <Button Classes="nav-button dynamic-push" Classes.selected="{Binding IsFileManagementCategory}"
+        <Button Classes="nav-button dynamic-push settings-tab-nav" Classes.selected="{Binding IsFileManagementCategory}"
                 Content="Zarządzanie plikami" Command="{Binding SelectSettingsCategoryCommand}" CommandParameter="Zarządzanie plikami" />
-        <Button Classes="nav-button dynamic-push" Classes.selected="{Binding IsSecurityCategory}"
+        <Button Classes="nav-button dynamic-push settings-tab-nav" Classes.selected="{Binding IsSecurityCategory}"
                 Content="Bezpieczeństwo" Command="{Binding SelectSettingsCategoryCommand}" CommandParameter="Bezpieczeństwo" />
-        <Button Classes="nav-button dynamic-push" Classes.selected="{Binding IsInformationCategory}"
+        <Button Classes="nav-button dynamic-push settings-tab-nav" Classes.selected="{Binding IsInformationCategory}"
                 Content="Informacje" Command="{Binding SelectSettingsCategoryCommand}" CommandParameter="Informacje" />
       </StackPanel>
       </ScrollViewer>
@@ -130,15 +130,24 @@
               <TextBlock Text="Bezpieczeństwo" FontSize="21" FontWeight="SemiBold" />
               <TextBlock Text="Relay nie uruchamia plików pochodzących z modów."
                          Foreground="{StaticResource GreenBrush}" TextWrapping="Wrap" />
-              <TextBlock Text="Skanowanie, weryfikacja i kompatybilność nie są jeszcze dostępne."
+              <TextBlock Text="SHIELD korzysta z Microsoft Defender dostępnego w systemie Windows. Brak lub niedostępność Defendera nie jest potwierdzeniem czystego wyniku."
                          Classes="muted" TextWrapping="Wrap" />
             </StackPanel>
 
             <StackPanel IsVisible="{Binding IsInformationCategory}" Spacing="12">
               <TextBlock Text="Informacje" FontSize="21" FontWeight="SemiBold" />
-              <TextBlock Text="Relay 0.3.5 — GlassUI" />
+              <StackPanel Orientation="Horizontal" Spacing="14">
+                <Image Source="avares://Relay.App/Assets/relay-icon.png"
+                       Width="48" Height="48" Stretch="Uniform" />
+                <StackPanel Spacing="4" VerticalAlignment="Center">
+                  <TextBlock Text="{Binding ApplicationVersionDisplay}" FontSize="18" FontWeight="SemiBold" />
+                  <TextBlock Text="{Binding ApplicationBuildConfigurationDisplay}" Classes="muted" />
+                </StackPanel>
+              </StackPanel>
               <TextBlock Text=".NET 10 · Avalonia UI · MVVM" Classes="muted" />
-              <TextBlock Text="Wykrywanie gier i trwała biblioteka są dostępne. Instalacja modów nie jest jeszcze implementowana."
+              <TextBlock Text="SHIELD współpracuje z Microsoft Defender; wyniki i dostępność zależą od konfiguracji systemu."
+                         Classes="muted" TextWrapping="Wrap" />
+              <TextBlock Text="Informacje licencyjne bibliotek są dołączane do pakietu dystrybucyjnego. Dane autora, wydawcy i licencja RELAY wymagają uzupełnienia przed publicznym wydaniem."
                          Classes="muted" TextWrapping="Wrap" />
             </StackPanel>
           </Grid>

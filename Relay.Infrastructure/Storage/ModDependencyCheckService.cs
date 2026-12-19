@@ -11,8 +11,11 @@ namespace Relay.Infrastructure.Storage;
 public sealed class ModDependencyCheckService(
     AppDataPaths paths,
     IModDependencyGraphService graphService,
-    IModLoadOrderService? loadOrderService = null) : IModDependencyCheckService
+    IModLoadOrderService? loadOrderService = null,
+    IDiagnosticsService? diagnostics = null,
+    IOperationLogger? logger = null) : IModDependencyCheckService
 {
+    private const string SnapshotVersionPrefix = "dependency-check-v2:";
     private sealed record VersionParts(int[] Values);
     private sealed record VersionBounds(
         VersionParts? Lower,
@@ -36,7 +39,15 @@ public sealed class ModDependencyCheckService(
         IReadOnlySet<Guid>? staleIdentityModIds = null,
         CancellationToken cancellationToken = default,
         IProgress<ModDependencyCheckProgress>? progress = null) =>
-        EvaluateCoreAsync(game, mods, deploymentState, staleIdentityModIds, true, cancellationToken, progress);
+        DiagnosticsPerformanceTracker.MeasureAsync(
+            diagnostics,
+            logger,
+            "MECHANIZM",
+            "CHECK",
+            game,
+            () => EvaluateCoreAsync(
+                game, mods, deploymentState, staleIdentityModIds, true, cancellationToken, progress),
+            cancellationToken);
 
     public Task<IReadOnlyList<ModDependencyCheckRecord>> EvaluateAsync(
         Game game,
@@ -44,7 +55,15 @@ public sealed class ModDependencyCheckService(
         ModDeploymentVerificationResult deploymentState,
         IReadOnlySet<Guid>? staleIdentityModIds = null,
         CancellationToken cancellationToken = default) =>
-        EvaluateCoreAsync(game, mods, deploymentState, staleIdentityModIds, false, cancellationToken, null);
+        DiagnosticsPerformanceTracker.MeasureAsync(
+            diagnostics,
+            logger,
+            "MECHANIZM",
+            "BackgroundEvaluation",
+            game,
+            () => EvaluateCoreAsync(
+                game, mods, deploymentState, staleIdentityModIds, false, cancellationToken, null),
+            cancellationToken);
 
     public async Task<IReadOnlyList<ModDependencyCheckRecord>> EvaluatePlannedAsync(
         Game game,
@@ -55,51 +74,40 @@ public sealed class ModDependencyCheckService(
     {
         ArgumentNullException.ThrowIfNull(persistedMods);
         ArgumentNullException.ThrowIfNull(plannedMods);
-        if (persistedMods.Any(mod => mod.GameId != game.Id)
-            || plannedMods.Any(mod => mod.GameId != game.Id)
-            || persistedMods.Count != plannedMods.Count)
+        if (!PlannedModSetValidator.MatchesPersistedSnapshot(game.Id, persistedMods, plannedMods))
         {
-            throw new ArgumentException("Plan CHECK musi zawierać dokładnie mody jednej gry.");
+            throw new ArgumentException(
+                "Plan CHECK może zmieniać wyłącznie status lub dane jednej wersji istniejącego moda.");
         }
 
-        var persistedById = persistedMods.ToDictionary(mod => mod.Id);
-        if (plannedMods.Any(mod =>
-                !persistedById.TryGetValue(mod.Id, out var persisted)
-                || (mod with { Status = persisted.Status }) != persisted))
-        {
-            throw new ArgumentException("Plan może zmieniać wyłącznie statusy istniejących modów.");
-        }
-
-        var graph = await graphService.GetGraphAsync(game.Id, cancellationToken);
-        var plannedById = plannedMods.ToDictionary(mod => mod.Id);
-        var plannedGraph = graph with
-        {
-            Nodes = graph.Nodes.Select(node =>
-                node.RelayModId is Guid modId && plannedById.TryGetValue(modId, out var mod)
-                    ? node with
-                    {
-                        IsInstalled = string.Equals(
-                            mod.Status,
-                            "AKTYWNY",
-                            StringComparison.OrdinalIgnoreCase)
-                    }
-                    : node).ToArray()
-        };
+        var snapshotBeforeGraph = await CaptureSnapshotAsync(game, persistedMods, cancellationToken);
+        var plannedGraph = await graphService.GetGraphForPlannedModsAsync(
+            game.Id,
+            plannedMods,
+            cancellationToken);
         var noDeploymentIssues = new ModDeploymentVerificationResult
         {
             Issues = [],
             RequiredBackupPaths = []
         };
-        return await EvaluateCoreAsync(
+        return await DiagnosticsPerformanceTracker.MeasureAsync(
+            diagnostics,
+            logger,
+            "MECHANIZM",
+            "PlannedEvaluation",
             game,
-            plannedMods,
-            noDeploymentIssues,
-            staleIdentityModIds,
-            persist: false,
-            cancellationToken: cancellationToken,
-            progress: null,
-            snapshotMods: persistedMods,
-            graphOverride: plannedGraph);
+            () => EvaluateCoreAsync(
+                game,
+                plannedMods,
+                noDeploymentIssues,
+                staleIdentityModIds,
+                persist: false,
+                cancellationToken: cancellationToken,
+                progress: null,
+                snapshotMods: persistedMods,
+                graphOverride: plannedGraph,
+                expectedSnapshot: snapshotBeforeGraph),
+            cancellationToken);
     }
 
     private async Task<IReadOnlyList<ModDependencyCheckRecord>> EvaluateCoreAsync(
@@ -111,7 +119,8 @@ public sealed class ModDependencyCheckService(
         CancellationToken cancellationToken,
         IProgress<ModDependencyCheckProgress>? progress,
         IReadOnlyList<Mod>? snapshotMods = null,
-        ModDependencyGraph? graphOverride = null)
+        ModDependencyGraph? graphOverride = null,
+        string? expectedSnapshot = null)
     {
         ArgumentNullException.ThrowIfNull(game);
         ArgumentNullException.ThrowIfNull(mods);
@@ -123,6 +132,11 @@ public sealed class ModDependencyCheckService(
 
         var currentSnapshotMods = snapshotMods ?? mods;
         var snapshot = await CaptureSnapshotAsync(game, currentSnapshotMods, cancellationToken);
+        if (expectedSnapshot is not null
+            && !string.Equals(expectedSnapshot, snapshot, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException("Dane gry lub grafu zmieniły się podczas przygotowania planowanego CHECK.");
+        }
         var graph = graphOverride ?? await graphService.GetGraphAsync(game.Id, cancellationToken);
         var externalLoaders = await Task.Run(
             () => InspectExternalLoaders(game, graph),
@@ -295,7 +309,7 @@ public sealed class ModDependencyCheckService(
             return [];
 
         paths.EnsureDirectories();
-        await using var connection = new SqliteConnection(ConnectionString);
+        await using var connection = Relay.Infrastructure.Database.SqliteConnectionFactory.Create(ConnectionString);
         await connection.OpenAsync(cancellationToken);
         await using (var pragma = connection.CreateCommand())
         {
@@ -315,10 +329,13 @@ public sealed class ModDependencyCheckService(
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
         {
-            records.Add(JsonSerializer.Deserialize<ModDependencyCheckRecord>(
+            var record = JsonSerializer.Deserialize<ModDependencyCheckRecord>(
                     reader.GetString(0),
                     JsonOptions)
-                ?? throw new JsonException("Nie można odczytać wyniku Dependency CHECK."));
+                ?? throw new JsonException("Nie można odczytać wyniku Dependency CHECK.");
+            if (!record.Snapshot.StartsWith(SnapshotVersionPrefix, StringComparison.Ordinal))
+                return [];
+            records.Add(record);
         }
 
         return records;
@@ -332,7 +349,7 @@ public sealed class ModDependencyCheckService(
         CancellationToken cancellationToken)
     {
         paths.EnsureDirectories();
-        await using var connection = new SqliteConnection(ConnectionString);
+        await using var connection = Relay.Infrastructure.Database.SqliteConnectionFactory.Create(ConnectionString);
         await connection.OpenAsync(cancellationToken);
         await using (var pragma = connection.CreateCommand())
         {
@@ -378,7 +395,7 @@ public sealed class ModDependencyCheckService(
         CancellationToken cancellationToken)
     {
         paths.EnsureDirectories();
-        await using var connection = new SqliteConnection(ConnectionString);
+        await using var connection = Relay.Infrastructure.Database.SqliteConnectionFactory.Create(ConnectionString);
         await connection.OpenAsync(cancellationToken);
         await using var transaction = connection.BeginTransaction(deferred: true);
         var snapshot = await CaptureSnapshotAsync(connection, transaction, game, mods, cancellationToken);
@@ -407,6 +424,10 @@ public sealed class ModDependencyCheckService(
             """,
             "SELECT * FROM ModDependencyGraphSources WHERE GameId = $gameId ORDER BY SourceModId;",
             "SELECT * FROM ModDependencyGraphDeclarations WHERE GameId = $gameId ORDER BY SourceModId, DeclarationIndex;",
+            """
+            SELECT ModId, Platform, PackageId, Status, RecognitionMethod, EvidenceJson, LastVerifiedAt IS NOT NULL
+            FROM ModConnectSources WHERE GameId = $gameId AND Platform = 'Thunderstore' ORDER BY ModId;
+            """,
             "SELECT * FROM DeploymentRegistry WHERE GameId = $gameId ORDER BY ModId, DestinationPath;"
         };
         for (var index = 0; index < queries.Length; index++)
@@ -452,7 +473,7 @@ public sealed class ModDependencyCheckService(
         }
         if (!seenGame || seenMods != mods.Count)
             throw new InvalidOperationException("Gra lub lista modów zmieniła się przed CHECK; uruchom CHECK ponownie.");
-        return Convert.ToHexString(hash.GetHashAndReset());
+        return SnapshotVersionPrefix + Convert.ToHexString(hash.GetHashAndReset());
     }
 
     private static ModDependencyCheckResult Evaluate(
@@ -473,10 +494,7 @@ public sealed class ModDependencyCheckService(
         var targetModId = edge.TargetRelayModId;
         var actualVersion = targetNode?.Version;
         var requiredVersion = edge.VersionRequirement ?? edge.TargetVersion;
-        var constraintKind = edge.VersionRequirement is null
-            && !string.IsNullOrWhiteSpace(edge.TargetVersion)
-                ? ModDependencyVersionConstraintKind.Exact
-                : edge.VersionConstraintKind;
+        var constraintKind = edge.VersionConstraintKind;
         var status = ModDependencyCheckStatus.Unknown;
         string reason;
         var isProblem = false;

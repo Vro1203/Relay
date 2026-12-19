@@ -14,7 +14,11 @@
         Classes.animations-disabled="{Binding IsAnimationsDisabled}"
         Classes.soft-shadow-disabled="{Binding IsSoftShadowDisabled}"
         Title="Relay">
-  <Grid Background="Transparent">
+  <Window.Resources>
+    <controls:ScrollViewportEdgeBlurConverter x:Key="ScrollViewportEdgeBlurConverter" />
+    <controls:ScrollViewportEdgeFadeConverter x:Key="ScrollViewportEdgeFadeConverter" />
+  </Window.Resources>
+  <Grid x:Name="WindowRoot" Background="Transparent">
     <Border Classes="app-shell" Margin="7" ClipToBounds="True">
       <Grid ClipToBounds="True">
           <Grid x:Name="AmbientBackground" IsHitTestVisible="False" ClipToBounds="True">
@@ -22,7 +26,8 @@
               <BlurEffect Radius="{Binding AmbientBlurRadius}" />
             </Grid.Effect>
             <Border Classes="app-backdrop" />
-            <Image Classes="ambient-cloud-texture" Source="avares://Relay.App/Assets/Backgrounds/storm.png"
+            <Image x:Name="AmbientCloudTexture" Classes="ambient-cloud-texture"
+                   Source="avares://Relay.App/Assets/Backgrounds/storm.png"
                    Stretch="UniformToFill" Margin="-45" UseLayoutRounding="True">
               <Image.RenderTransform><TranslateTransform /></Image.RenderTransform>
             </Image>
@@ -123,7 +128,10 @@
               <LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%">
                 <GradientStop Color="Transparent" Offset="0" />
                 <GradientStop Color="White" Offset="0.08" />
-                <GradientStop Color="White" Offset="0.45" />
+                <GradientStop Color="White" Offset="0.58" />
+                <GradientStop Color="#E8FFFFFF" Offset="0.72" />
+                <GradientStop Color="#A0FFFFFF" Offset="0.84" />
+                <GradientStop Color="#40FFFFFF" Offset="0.94" />
                 <GradientStop Color="Transparent" Offset="1" />
               </LinearGradientBrush>
             </Grid.OpacityMask>
@@ -148,8 +156,11 @@
                     <LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%">
                       <GradientStop Color="Transparent" Offset="0" />
                       <GradientStop Color="White" Offset="0.16" />
-                      <GradientStop Color="White" Offset="0.28" />
-                      <GradientStop Color="Transparent" Offset="0.95" />
+                      <GradientStop Color="White" Offset="0.54" />
+                      <GradientStop Color="#D8FFFFFF" Offset="0.68" />
+                      <GradientStop Color="#78FFFFFF" Offset="0.82" />
+                      <GradientStop Color="#28FFFFFF" Offset="0.94" />
+                      <GradientStop Color="Transparent" Offset="1" />
                     </LinearGradientBrush>
                   </Grid.OpacityMask>
                   <Image Source="{Binding GameArtworkImage}" Stretch="UniformToFill" />
@@ -378,6 +389,8 @@
             </controls:ProgressHaloClip>
             <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
               <Button Classes="engine-button" Width="70" Height="70"
+                      AutomationProperties.Name="Postęp RELAY"
+                      AutomationProperties.HelpText="Postęp operacji RELAY. Dwukrotne kliknięcie uruchamia demonstrację."
                       DoubleTapped="OnEngineDoubleTapped"
                       PointerEntered="OnEnginePointerEntered" PointerExited="OnEnginePointerExited">
                 <Grid Width="{Binding EngineWidgetSize}" Height="{Binding EngineWidgetSize}">
@@ -447,7 +460,15 @@
                            IsVisible="{Binding IsEngineStateLabelVisible}" />
                 <TextBlock Text="{Binding EngineTitle}" FontSize="12" FontWeight="Bold" />
                 <TextBlock Text="{Binding EngineDescription}" Classes="muted" FontSize="10"
-                           TextWrapping="Wrap" MaxWidth="210" />
+                           TextWrapping="Wrap" MaxWidth="210"
+                           IsVisible="{Binding !HasStartupRecoveryStatus}" />
+                <TextBlock Text="{Binding StartupRecoveryStatus}" Foreground="{StaticResource AccentBrush}"
+                           FontSize="10" FontWeight="SemiBold" TextWrapping="Wrap" MaxWidth="210"
+                           IsVisible="{Binding HasStartupRecoveryStatus}" />
+                <Button Classes="dynamic-push back-action compact" Content="ANULUJ"
+                        Width="74" Height="24" HorizontalAlignment="Left"
+                        IsVisible="{Binding IsLoaderPreparing}"
+                        Command="{Binding CancelLoaderInstallCommand}" />
               </StackPanel>
             </StackPanel>
         </Grid>
@@ -489,34 +510,99 @@
                    PlacementConstraintAdjustment="FlipY, SlideX, SlideY, ResizeY"
                    Closed="OnNotificationsPopupClosed">
               <Border Classes="notification-neon-frame" Margin="22">
-              <ContentControl Classes="modal-surface notifications-popup" Width="380">
-                <StackPanel>
-                  <StackPanel IsVisible="{Binding !IsThreatDetailsVisible}"
+              <ContentControl Classes="modal-surface notifications-popup"
+                              Width="{Binding NotificationPopupWidth}"
+                              MaxHeight="660">
+                <Grid>
+                  <StackPanel Grid.Row="0" IsVisible="{Binding !IsThreatDetailsVisible}"
                               Spacing="10" Margin="14">
-                    <TextBlock Text="POWIADOMIENIA" FontSize="13" FontWeight="Bold" LetterSpacing="1.4" />
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                      <TextBlock Text="POWIADOMIENIA" FontSize="13" FontWeight="Bold"
+                                 LetterSpacing="1.4" VerticalAlignment="Center" />
+                      <Button Grid.Column="1" Classes="dynamic-push notification-action clear-notifications"
+                              Width="36" Height="36" Padding="0"
+                              IsEnabled="{Binding HasNotificationsForPopup}"
+                              Command="{Binding ClearAllNotificationsCommand}"
+                              AutomationProperties.Name="Usuń wszystkie powiadomienia"
+                              AutomationProperties.HelpText="Czyści listę powiadomień, zachowując wyniki sprawdzeń.">
+                        <Viewbox Width="16" Height="16">
+                          <Canvas Width="24" Height="24">
+                            <Path Data="M4,6 L20,6 M9,6 L10,3 L14,3 L15,6 M6,6 L7,20 L17,20 L18,6 M10,10 L10,17 M14,10 L14,17"
+                                  Stroke="#FFFF858A" StrokeThickness="1.8"
+                                  StrokeLineCap="Round" StrokeJoin="Round" />
+                          </Canvas>
+                        </Viewbox>
+                      </Button>
+                    </Grid>
                     <TextBlock Text="Brak nowych powiadomień" Classes="muted" FontSize="11"
-                               IsVisible="{Binding !HasNotifications}" />
-                    <ScrollViewer MaxHeight="360" VerticalScrollBarVisibility="Auto">
-                    <ItemsControl ItemsSource="{Binding Notifications}"
-                                  IsVisible="{Binding HasNotifications}">
+                               IsVisible="{Binding !HasNotificationsForPopup}" />
+                    <ScrollViewer x:Name="NotificationListScroll" MaxHeight="360"
+                                  VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled">
+                    <ScrollViewer.OpacityMask>
+                      <MultiBinding Converter="{StaticResource ScrollViewportEdgeFadeConverter}">
+                        <Binding Path="Offset" ElementName="NotificationListScroll" />
+                        <Binding Path="Viewport" ElementName="NotificationListScroll" />
+                        <Binding Path="Extent" ElementName="NotificationListScroll" />
+                      </MultiBinding>
+                    </ScrollViewer.OpacityMask>
+                    <ItemsControl x:Name="NotificationListContent" ItemsSource="{Binding NotificationsForPopup}"
+                                  IsVisible="{Binding HasNotificationsForPopup}" Margin="36">
                       <ItemsControl.ItemTemplate>
                         <DataTemplate x:DataType="vm:RelayNotification">
-                          <Border Classes="notification-entry" Margin="0,0,0,8" Padding="12">
+                          <Border Classes="notification-entry" Classes.read="{Binding IsRead}"
+                                  Margin="0,0,0,8" Padding="12" RenderTransformOrigin="50%,50%">
+                            <Border.Effect>
+                              <MultiBinding Converter="{StaticResource ScrollViewportEdgeBlurConverter}">
+                                <Binding Path="Offset" ElementName="NotificationListScroll" />
+                                <Binding RelativeSource="{RelativeSource Self}" />
+                                <Binding ElementName="NotificationListContent" />
+                                <Binding ElementName="NotificationListScroll" />
+                                <Binding Path="Bounds" RelativeSource="{RelativeSource Self}" />
+                                <Binding Path="Bounds" ElementName="NotificationListScroll" />
+                                <Binding Path="Extent" ElementName="NotificationListScroll" />
+                                <Binding Path="Viewport" ElementName="NotificationListScroll" />
+                              </MultiBinding>
+                            </Border.Effect>
                             <StackPanel Spacing="6">
-                              <TextBlock Text="{Binding Title}" FontSize="12" FontWeight="SemiBold"
+                              <TextBlock Text="{Binding DisplayTitle}" FontSize="12" FontWeight="SemiBold"
                                          TextWrapping="Wrap" />
                               <TextBlock Text="{Binding ContextSummary}" Classes="muted"
                                          FontSize="10" TextWrapping="Wrap" />
+                              <TextBlock Text="{Binding UpdateAuthorDisplay, StringFormat='Autor: {0}'}"
+                                         FontSize="10" TextWrapping="Wrap"
+                                         IsVisible="{Binding IsAvailableUpdateNotification}" />
+                              <TextBlock Text="{Binding ListCause}" FontSize="10"
+                                         TextWrapping="Wrap" />
                               <TextBlock Text="PRZECZYTANE" FontSize="9" Foreground="#83B7D8"
                                          IsVisible="{Binding IsRead}" />
                               <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+                                <Button Classes="dynamic-push notification-action destructive-action"
+                                        Content="NIC NIE RÓB" Width="104"
+                                        IsVisible="{Binding IsAvailableUpdateNotification}"
+                                        IsEnabled="{Binding !IsRead}"
+                                        AutomationProperties.HelpText="Zamknij przypomnienie i zachowaj obecną wersję moda."
+                                        Command="{Binding $parent[Window].DataContext.DismissUpdateNotificationCommand}"
+                                        CommandParameter="{Binding}" />
+                                <Button Classes="dynamic-push notification-action blue-action"
+                                        Content="SZCZEGÓŁY" Width="92"
+                                        IsVisible="{Binding IsAvailableUpdateNotification}"
+                                        AutomationProperties.HelpText="Pokaż wersje, kompatybilność i historię zmian."
+                                        Command="{Binding $parent[Window].DataContext.SelectNotificationCommand}"
+                                        CommandParameter="{Binding}" />
+                                <Button Classes="dynamic-push notification-action blue-action"
+                                        Content="OTWÓRZ STRONĘ" Width="122"
+                                        IsVisible="{Binding HasUpdatePage}"
+                                        AutomationProperties.HelpText="Otwórz zweryfikowaną oficjalną stronę moda."
+                                        Command="{Binding $parent[Window].DataContext.OpenUpdatePageCommand}"
+                                        CommandParameter="{Binding}" />
                                 <Button Classes="dynamic-push notification-action blue-action" Content="SPRAWDŹ"
-                                        Width="104"
+                                        Width="104" IsVisible="{Binding !IsAvailableUpdateNotification}"
                                         AutomationProperties.HelpText="Otwórz opis i dostępne działania dla tego powiadomienia."
                                         Command="{Binding $parent[Window].DataContext.SelectNotificationCommand}"
                                         CommandParameter="{Binding}" />
                                 <Button Classes="dynamic-push notification-action destructive-action" Content="IGNORUJ"
-                                        Width="92" IsEnabled="{Binding !IsRead}"
+                                        Width="92" IsVisible="{Binding !IsAvailableUpdateNotification}"
+                                        IsEnabled="{Binding !IsRead}"
                                         AutomationProperties.HelpText="Oznacz jako przeczytane bez rozwiązywania problemu."
                                         Command="{Binding $parent[Window].DataContext.IgnoreNotificationCommand}"
                                         CommandParameter="{Binding}" />
@@ -528,58 +614,285 @@
                     </ItemsControl>
                     </ScrollViewer>
                   </StackPanel>
-                  <StackPanel IsVisible="{Binding IsThreatDetailsVisible}"
-                              Spacing="10" Margin="14">
-                    <Grid ColumnDefinitions="*,74" ColumnSpacing="8">
-                      <TextBlock Text="{Binding SelectedNotification.Title}"
+                  <Grid Grid.Row="0" IsVisible="{Binding IsThreatDetailsVisible}"
+                        Margin="14" RowDefinitions="Auto,Auto,*,Auto">
+                    <Grid ColumnDefinitions="24,*" ColumnSpacing="10"
+                          IsVisible="{Binding IsAvailableUpdateSelected}">
+                      <Viewbox Width="20" Height="20" VerticalAlignment="Center">
+                        <Canvas Width="24" Height="24">
+                          <Path Data="M20,11 A8,8 0 0 0 6,5 L4,7 M4,3 L4,7 L8,7
+                                       M4,13 A8,8 0 0 0 18,19 L20,17 M20,21 L20,17 L16,17"
+                                Fill="Transparent" Stroke="#FF9B32" StrokeThickness="2"
+                                StrokeLineCap="Round" StrokeJoin="Round" />
+                        </Canvas>
+                      </Viewbox>
+                      <TextBlock Grid.Column="1" Text="{Binding SelectedNotification.DisplayTitle}"
+                                 FontSize="15" FontWeight="Bold" VerticalAlignment="Center"
+                                 TextWrapping="Wrap" />
+                    </Grid>
+                    <Grid ColumnDefinitions="*,74" ColumnSpacing="8"
+                          IsVisible="{Binding !IsAvailableUpdateSelected}">
+                      <TextBlock Text="{Binding SelectedNotification.DisplayTitle}"
                                  FontSize="15" FontWeight="Bold" TextWrapping="Wrap" VerticalAlignment="Center" />
                       <Button Grid.Column="1" Classes="dynamic-push notification-action blue-action" Content="LISTA"
                               Command="{Binding BackToNotificationsCommand}" />
                     </Grid>
-                    <Border Height="1" Background="#FF982E" Opacity="0.8" />
-                    <ScrollViewer MaxHeight="370" VerticalScrollBarVisibility="Auto">
-                      <StackPanel Spacing="8">
-                        <TextBlock Text="Co się stało" Classes="notification-section-title" />
-                        <TextBlock Text="{Binding SelectedNotification.WhatHappened}"
-                                   FontSize="12" TextWrapping="Wrap" />
-                        <TextBlock Text="Co można zrobić" Classes="notification-section-title" Margin="0,6,0,0" />
-                        <TextBlock Text="{Binding SelectedNotification.RecommendedAction}"
-                                   FontSize="12" TextWrapping="Wrap" />
-                        <TextBlock Text="Przydatne informacje" Classes="notification-section-title" Margin="0,6,0,0" />
-                        <TextBlock Text="{Binding SelectedNotification.UsefulInformation}"
-                                   FontSize="11" TextWrapping="Wrap" />
-                        <StackPanel IsVisible="{Binding IsDependencyDetailsExpanded}" Spacing="8">
-                          <Border Height="1" Background="#795936" Margin="0,6,0,0" />
-                          <TextBlock Text="Szczegóły techniczne i źródła" Classes="notification-section-title" />
-                          <TextBlock Text="{Binding SelectedNotification.DiagnosticDetails}"
-                                     Classes="muted" FontSize="10" TextWrapping="Wrap" />
+                    <Border Grid.Row="1" Height="1" Background="#FF982E" Opacity="0.8" />
+                    <ScrollViewer Grid.Row="2" x:Name="NotificationDetailsScroll"
+                                  VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled">
+                      <ScrollViewer.OpacityMask>
+                        <MultiBinding Converter="{StaticResource ScrollViewportEdgeFadeConverter}">
+                          <Binding Path="Offset" ElementName="NotificationDetailsScroll" />
+                          <Binding Path="Viewport" ElementName="NotificationDetailsScroll" />
+                          <Binding Path="Extent" ElementName="NotificationDetailsScroll" />
+                        </MultiBinding>
+                      </ScrollViewer.OpacityMask>
+                      <ScrollViewer.Styles>
+                        <Style Selector="TextBlock, Path">
+                          <Setter Property="Effect">
+                            <MultiBinding Converter="{StaticResource ScrollViewportEdgeBlurConverter}">
+                              <Binding Path="Offset" ElementName="NotificationDetailsScroll" />
+                              <Binding RelativeSource="{RelativeSource Self}" />
+                              <Binding ElementName="NotificationDetailsContent" />
+                              <Binding ElementName="NotificationDetailsScroll" />
+                              <Binding Path="Bounds" RelativeSource="{RelativeSource Self}" />
+                              <Binding Path="Bounds" ElementName="NotificationDetailsScroll" />
+                              <Binding Path="Extent" ElementName="NotificationDetailsScroll" />
+                              <Binding Path="Viewport" ElementName="NotificationDetailsScroll" />
+                            </MultiBinding>
+                          </Setter>
+                        </Style>
+                      </ScrollViewer.Styles>
+                      <StackPanel x:Name="NotificationDetailsContent">
+                        <StackPanel IsVisible="{Binding IsAvailableUpdateSelected}" Spacing="12">
+                          <StackPanel Spacing="7">
+                            <TextBlock Text="{Binding SelectedNotification.Update.ModName}"
+                                       FontSize="13" FontWeight="Bold" TextWrapping="Wrap" />
+                            <TextBlock Text="{Binding SelectedNotification.UpdateAuthorDisplay, StringFormat='Autor: {0}'}"
+                                       FontSize="11" TextWrapping="Wrap" />
+                            <TextBlock Text="{Binding SelectedNotification.Update.GameName, StringFormat='Gra: {0}'}"
+                                       FontSize="11" TextWrapping="Wrap" />
+                            <Grid ColumnDefinitions="18,*" ColumnSpacing="7">
+                              <Path Width="16" Height="16" Stretch="Uniform"
+                                    Data="M14,3 H21 V10 M21,3 L11,13 M18,13 V20 H4 V6 H11"
+                                    Stroke="#FF9B32" StrokeThickness="1.8"
+                                    StrokeLineCap="Round" StrokeJoin="Round" />
+                              <TextBlock Grid.Column="1"
+                                         Text="{Binding SelectedNotification.UpdatePlatformLabel}"
+                                         Foreground="#FF9B32" FontSize="11" FontWeight="Bold"
+                                         VerticalAlignment="Center" />
+                            </Grid>
+                            <Grid ColumnDefinitions="16,*" ColumnSpacing="7">
+                              <Path Width="14" Height="14" Stretch="Uniform"
+                                    Data="M5,3 V7 M19,3 V7 M4,5 H20 V20 H4 Z M4,9 H20"
+                                    Stroke="#B8A99A" StrokeThickness="1.4"
+                                    StrokeLineCap="Round" StrokeJoin="Round" />
+                              <TextBlock Grid.Column="1"
+                                         Text="{Binding SelectedNotification.UpdateDateDisplay}"
+                                         Classes="muted" FontSize="10" VerticalAlignment="Center" />
+                            </Grid>
+                          </StackPanel>
+                          <Grid ColumnDefinitions="*,30,*" ColumnSpacing="8">
+                            <Border Classes="update-version-tile">
+                              <StackPanel Spacing="6">
+                                <TextBlock Text="Zainstalowana wersja" FontSize="11" />
+                                <TextBlock Text="{Binding SelectedNotification.UpdateInstalledVersionDisplay}"
+                                           FontSize="16" FontWeight="Bold" />
+                              </StackPanel>
+                            </Border>
+                            <TextBlock Grid.Column="1" Text="→" Foreground="#FF9B32"
+                                       FontSize="23" FontWeight="Bold"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            <Border Grid.Column="2" Classes="update-version-tile update-version-available">
+                              <StackPanel Spacing="6">
+                                <TextBlock Text="Najnowsza kompatybilna wersja" FontSize="11"
+                                           TextWrapping="Wrap" />
+                                <TextBlock Text="{Binding SelectedNotification.UpdateAvailableVersionDisplay}"
+                                           FontSize="16" FontWeight="Bold" Foreground="#FF9B32" />
+                              </StackPanel>
+                            </Border>
+                          </Grid>
+                          <Border Classes="update-changelog-panel">
+                            <StackPanel Spacing="6">
+                              <TextBlock Text="Co nowego?" FontSize="12" FontWeight="Bold" />
+                              <TextBlock Text="{Binding SelectedNotification.UpdateChangelogDisplay}"
+                                         FontSize="11" TextWrapping="Wrap" />
+                              <TextBlock Text="{Binding SelectedNotification.UpdateCompatibilityDisplay}"
+                                         Classes="muted" FontSize="10" TextWrapping="Wrap" />
+                              <TextBlock Text="Używanie starszej wersji jest dozwolone. Może jednak oznaczać brak najnowszych poprawek, funkcji lub usprawnień kompatybilności; nie potwierdza to problemu z obecną wersją."
+                                         Classes="muted" FontSize="9" FontStyle="Italic" />
+                            </StackPanel>
+                          </Border>
+                          <StackPanel IsVisible="{Binding IsDependencyDetailsExpanded}" Spacing="8">
+                            <Border Height="1" Background="#795936" Margin="0,6,0,0" />
+                            <TextBlock Text="Szczegóły techniczne i źródła" Classes="notification-section-title" />
+                            <TextBlock Text="{Binding SelectedNotification.DiagnosticDetails}"
+                                       Classes="muted" FontSize="10" TextWrapping="Wrap" />
+                          </StackPanel>
+                        </StackPanel>
+                        <StackPanel IsVisible="{Binding !IsAvailableUpdateSelected}" Spacing="8">
+                          <TextBlock Text="Wyszukiwanie zależności przez CONNECT…"
+                                     IsVisible="{Binding SelectedNotification.IsSearchingDependencies}"
+                                     Foreground="#F58B29" FontSize="12" TextWrapping="Wrap" />
+                          <ItemsControl IsVisible="{Binding SelectedNotification.HasSmartDependencyMatches}"
+                                        ItemsSource="{Binding SelectedNotification.SmartDependencyMatches}">
+                            <ItemsControl.ItemTemplate>
+                              <DataTemplate>
+                                <Border Classes="notification-update-card" Margin="0,0,0,8"
+                                        Padding="16" CornerRadius="16"
+                                        BorderBrush="#B96A2C" BorderThickness="1"
+                                        Background="#261F1A">
+                                  <StackPanel Spacing="7">
+                                    <Grid ColumnDefinitions="32,*">
+                                      <Border Width="32" Height="32" CornerRadius="8"
+                                              Background="#3A2A1E" BorderBrush="#D98945"
+                                              BorderThickness="1">
+                                        <Viewbox Width="18" Height="18">
+                                          <Canvas Width="24" Height="24">
+                                            <Path Data="M12,3 L20,7 L20,16 L12,21 L4,16 L4,7 Z M4,7 L12,12 L20,7 M12,12 L12,21"
+                                                  Stroke="#F58B29" StrokeThickness="1.5"
+                                                  StrokeLineCap="Round" StrokeJoin="Round" />
+                                          </Canvas>
+                                        </Viewbox>
+                                      </Border>
+                                      <StackPanel Grid.Column="1" Margin="10,0,0,0" Spacing="2">
+                                        <TextBlock Text="{Binding Name}" FontSize="15"
+                                                   FontWeight="SemiBold" TextWrapping="Wrap" />
+                                        <TextBlock Text="{Binding PlatformDisplay}"
+                                                   Foreground="#F58B29" FontSize="12"
+                                                   FontWeight="Bold" />
+                                      </StackPanel>
+                                    </Grid>
+                                    <TextBlock Text="{Binding Author, StringFormat='Autor: {0}'}"
+                                               FontSize="11" TextWrapping="Wrap"
+                                               IsVisible="{Binding Author, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                                    <TextBlock Text="{Binding ReleaseDateDisplay}" FontSize="11" />
+                                    <TextBlock Text="{Binding Diagnostic}" FontSize="11" TextWrapping="Wrap"
+                                               IsVisible="{Binding Diagnostic, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                                    <Border Height="1" Background="#4B3A2C" Margin="0,4" />
+                                    <TextBlock Text="{Binding RequiredVersionDisplay}" FontSize="12" />
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                      <TextBlock Text="Kompatybilna wersja" FontSize="12" />
+                                      <TextBlock Text="{Binding CompatibleVersionDisplay}"
+                                                 Foreground="#F58B29" FontSize="12"
+                                                 FontWeight="Bold" />
+                                    </StackPanel>
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                      <TextBlock Text="✓" Foreground="#55E58C" FontSize="12"
+                                                 IsVisible="{Binding IsConfirmed}" />
+                                      <TextBlock Text="{Binding RecognitionDisplay}"
+                                                 Foreground="#55E58C" FontSize="10"
+                                                 TextWrapping="Wrap"
+                                                 IsVisible="{Binding IsConfirmed}" />
+                                      <TextBlock Text="{Binding RecognitionDisplay}"
+                                                 Foreground="#F58B29" FontSize="10"
+                                                 TextWrapping="Wrap"
+                                                 IsVisible="{Binding !IsConfirmed}" />
+                                    </StackPanel>
+                                    <Button Classes="dynamic-push notification-action update-apply-action"
+                                            AutomationProperties.Name="Otwórz stronę zależności"
+                                            Height="44" Margin="0,4,0,0"
+                                            IsVisible="{Binding CanOpenOfficialPage}"
+                                            Command="{Binding $parent[Window].DataContext.OpenSmartDependencyPageCommand}"
+                                            CommandParameter="{Binding}">
+                                      <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <Path Width="16" Height="16" Stretch="Uniform"
+                                              Data="M14,3 L21,3 L21,10 M21,3 L10,14 M10,3 L4,3 L4,21 L21,21 L21,14"
+                                              Stroke="White" StrokeThickness="1.8"
+                                              StrokeLineCap="Round" StrokeJoin="Round" />
+                                        <TextBlock Text="OTWÓRZ STRONĘ" VerticalAlignment="Center" />
+                                      </StackPanel>
+                                    </Button>
+                                  </StackPanel>
+                                </Border>
+                              </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                          </ItemsControl>
+                          <TextBlock Text="Co się stało" Classes="notification-section-title" />
+                          <TextBlock Text="{Binding SelectedNotification.WhatHappened}"
+                                     FontSize="12" TextWrapping="Wrap" />
+                          <TextBlock Text="Co można zrobić" Classes="notification-section-title" Margin="0,6,0,0" />
+                          <TextBlock Text="{Binding SelectedNotification.RecommendedAction}"
+                                     FontSize="12" TextWrapping="Wrap" />
+                          <TextBlock Text="Przydatne informacje" Classes="notification-section-title" Margin="0,6,0,0" />
+                          <TextBlock Text="{Binding SelectedNotification.UsefulInformation}"
+                                     FontSize="11" TextWrapping="Wrap" />
+                          <StackPanel IsVisible="{Binding IsDependencyDetailsExpanded}" Spacing="8">
+                            <Border Height="1" Background="#795936" Margin="0,6,0,0" />
+                            <TextBlock Text="Szczegóły techniczne i źródła" Classes="notification-section-title" />
+                            <TextBlock Text="{Binding SelectedNotification.DiagnosticDetails}"
+                                       Classes="muted" FontSize="10" TextWrapping="Wrap" />
+                          </StackPanel>
                         </StackPanel>
                       </StackPanel>
                     </ScrollViewer>
-                    <WrapPanel HorizontalAlignment="Right">
-                      <Button Classes="dynamic-push notification-action blue-action" Content="OK"
-                              Width="74" Margin="4,4,0,4"
-                              IsVisible="{Binding !SelectedNotification.IsDependencyNotification}"
-                              Command="{Binding ClearSelectedNotificationCommand}" />
-                      <Button Classes="dynamic-push notification-action blue-action" Content="OK"
-                              Width="74" Margin="4,4,0,4"
-                              IsVisible="{Binding SelectedNotification.IsDependencyNotification}"
-                              Command="{Binding AcknowledgeDependencyNotificationCommand}" />
-                      <Button Classes="dynamic-push notification-action blue-action" Content="SZCZEGÓŁY"
-                              Width="104" Margin="4,4,0,4"
-                              Command="{Binding ShowDependencyDetailsCommand}" />
-                      <Button Classes="dynamic-push notification-action green-action" Content="NAPRAW"
-                              Width="92" Margin="4,4,0,4"
-                              IsVisible="{Binding SelectedNotification.CanRecoverDeployment}"
-                              Click="OnDeploymentRecoveryButtonClick" />
-                      <Button Classes="dynamic-push notification-action destructive-action" Content="PRZYWRÓĆ"
-                              Width="112" Margin="4,4,0,4"
-                              IsVisible="{Binding SelectedNotification.IsVirusNotification}"
-                              IsEnabled="{Binding SelectedNotification.CanRestore}"
-                              Command="{Binding OpenRestoreConfirmationCommand}" />
-                    </WrapPanel>
-                  </StackPanel>
-                </StackPanel>
+                    <Border Grid.Row="3" Classes="notification-action-footer"
+                            Margin="0,10,0,0" Padding="0,10,0,0">
+                      <StackPanel Spacing="8">
+                        <Button Classes="dynamic-push notification-action update-open-page"
+                                Height="36" Content="OTWÓRZ STRONĘ"
+                                 IsVisible="{Binding HasSelectedUpdatePage}"
+                                Command="{Binding OpenUpdatePageCommand}"
+                                CommandParameter="{Binding SelectedNotification}" />
+                        <Grid ColumnDefinitions="*,*" ColumnSpacing="12"
+                              IsVisible="{Binding IsAvailableUpdateSelected}">
+                          <Button Classes="dynamic-push notification-action footer-outline-action"
+                                  Content="SZCZEGÓŁY"
+                                  IsVisible="{Binding IsAvailableUpdateSelected}"
+                                  Command="{Binding ShowDependencyDetailsCommand}" />
+                          <Button Grid.Column="1"
+                                  Classes="dynamic-push notification-action footer-outline-action"
+                                  Content="NIC NIE RÓB"
+                                  AutomationProperties.HelpText="Zamknij przypomnienie i zachowaj obecną wersję."
+                                  Command="{Binding DismissUpdateNotificationCommand}"
+                                  CommandParameter="{Binding SelectedNotification}" />
+                        </Grid>
+                        <WrapPanel HorizontalAlignment="Right"
+                                   IsVisible="{Binding !IsAvailableUpdateSelected}">
+                          <Button Classes="dynamic-push notification-action green-action" Content="ZASTOSUJ"
+                                  Width="112" Margin="4,4,0,4"
+                                  IsVisible="{Binding SelectedNotification.IsConflictNotification}"
+                                  Command="{Binding ApplyConflictResolutionCommand}" />
+                          <Button Classes="dynamic-push notification-action green-action" Content="AKTYWUJ MOD"
+                                  Width="126" Margin="4,4,0,4"
+                                  IsVisible="{Binding CanActivateRequiredDependencyMod}"
+                                  Command="{Binding ActivateRequiredDependencyModCommand}" />
+                          <Button Classes="dynamic-push notification-action destructive-action" Content="NIC NIE RÓB"
+                                  Width="132" Margin="4,4,0,4"
+                                  IsVisible="{Binding SelectedNotification.IsConflictNotification}"
+                                  Command="{Binding DoNothingAboutConflictCommand}" />
+                          <Button Classes="dynamic-push notification-action blue-action" Content="OK"
+                                  Width="74" Margin="4,4,0,4"
+                                  IsVisible="{Binding IsRegularNotificationSelected}"
+                                  Command="{Binding ClearSelectedNotificationCommand}" />
+                          <Button Classes="dynamic-push notification-action destructive-action"
+                                  Content="NIC NIE RÓB"
+                                  Width="132" Margin="4,4,0,4"
+                                  IsVisible="{Binding SelectedNotification.IsDependencyNotification}"
+                                  Command="{Binding AcknowledgeDependencyNotificationCommand}" />
+                          <Button Classes="dynamic-push notification-action blue-action" Content="SZCZEGÓŁY"
+                                  Width="104" Margin="4,4,0,4"
+                                  IsVisible="{Binding !IsAvailableUpdateSelected}"
+                                  Command="{Binding ShowDependencyDetailsCommand}" />
+                          <Button Classes="dynamic-push notification-action green-action" Content="NAPRAW"
+                                  Width="92" Margin="4,4,0,4"
+                                  IsVisible="{Binding SelectedNotification.CanRecoverDeployment}"
+                                  Click="OnDeploymentRecoveryButtonClick" />
+                          <Button Classes="dynamic-push notification-action green-action" Content="NAPRAW"
+                                  Width="92" Margin="4,4,0,4"
+                                  IsVisible="{Binding SelectedNotification.CanApplySmartRepair}"
+                                  Command="{Binding ApplySmartRepairCommand}"
+                                  CommandParameter="{Binding SelectedNotification}" />
+                          <Button Classes="dynamic-push notification-action destructive-action" Content="PRZYWRÓĆ"
+                                  Width="112" Margin="4,4,0,4"
+                                  IsVisible="{Binding SelectedNotification.IsVirusNotification}"
+                                  IsEnabled="{Binding SelectedNotification.CanRestore}"
+                                  Command="{Binding OpenRestoreConfirmationCommand}" />
+                        </WrapPanel>
+                      </StackPanel>
+                    </Border>
+                  </Grid>
+                </Grid>
               </ContentControl>
               </Border>
             </Popup>
@@ -702,6 +1015,129 @@
           <views:AddGameModalView IsVisible="{Binding IsAddGameModalOpen}" />
           <views:AddGameModalView IsVisible="{Binding IsEditGameModalOpen}" />
           <views:AddModModalView IsVisible="{Binding IsAddModModalOpen}" />
+          <views:BagModalView IsVisible="{Binding IsBagModalOpen}" />
+        </Grid>
+        <Grid IsVisible="{Binding IsConflictResolutionModalOpen}"
+              HorizontalAlignment="Center" VerticalAlignment="Center"
+              Width="620" MaxHeight="680" Margin="18">
+          <ContentControl Classes="modal-surface" CornerRadius="16" Padding="18">
+            <StackPanel Spacing="12" Margin="0">
+              <StackPanel Orientation="Horizontal" Spacing="9">
+                <Viewbox Width="25" Height="25">
+                  <Canvas Width="24" Height="24">
+                    <Path Data="M8,3 L2,9 L6,13 L12,7 Z M16,3 L22,9 L18,13 L12,7 Z
+                                M7,14 L4,20 M17,14 L20,20"
+                          Stroke="#FFFF8C29" StrokeThickness="2"
+                          StrokeLineCap="Round" />
+                  </Canvas>
+                </Viewbox>
+                <TextBlock Text="Wykryto konflikt modów" FontSize="20"
+                           FontWeight="Bold" VerticalAlignment="Center" />
+              </StackPanel>
+              <TextBlock Text="{Binding ConflictResolutionReason}" FontSize="13"
+                         TextWrapping="Wrap" />
+              <TextBlock Text="{Binding ConflictResolutionStatusMessage}"
+                         IsVisible="{Binding HasConflictResolutionStatusMessage}"
+                         Foreground="#FFFFA040" FontSize="12" TextWrapping="Wrap" />
+              <TextBlock Text="{Binding ConflictResolutionPrompt}" FontSize="12"
+                         Foreground="#FFCFC3B8" Margin="0,4,0,0" />
+              <ScrollViewer MaxHeight="290" VerticalScrollBarVisibility="Auto">
+                <ItemsControl ItemsSource="{Binding ConflictResolutionCandidates}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:ConflictResolutionModOption">
+                      <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                              AutomationProperties.Name="{Binding Name, StringFormat='Konflikt moda: {0}'}"
+                              AutomationProperties.HelpText="{Binding ActionText}"
+                              Margin="0,0,0,8" Padding="12"
+                              Command="{Binding $parent[Window].DataContext.SelectConflictResolutionModCommand}"
+                              CommandParameter="{Binding ModId}"
+                              Classes="conflict-mod-option">
+                        <Button.Styles>
+                          <Style Selector="Button.conflict-mod-option">
+                            <Setter Property="Background" Value="#201B18" />
+                            <Setter Property="BorderBrush" Value="#5A4B43" />
+                            <Setter Property="BorderThickness" Value="1" />
+                            <Setter Property="CornerRadius" Value="12" />
+                          </Style>
+                          <Style Selector="Button.conflict-mod-option:selected">
+                            <Setter Property="Background" Value="#382115" />
+                            <Setter Property="BorderBrush" Value="#FFFF8C29" />
+                          </Style>
+                        </Button.Styles>
+                        <Grid ColumnDefinitions="44,*,34" ColumnSpacing="10">
+                          <Border Width="44" Height="44" CornerRadius="8"
+                                  Background="#30251F" BorderBrush="#5A4B43" BorderThickness="1">
+                            <Canvas Width="24" Height="24" HorizontalAlignment="Center" VerticalAlignment="Center">
+                              <Path Data="M12,3 L20,7.5 L20,16.5 L12,21 L4,16.5 L4,7.5 Z
+                                          M4,7.5 L12,12 L20,7.5 M12,12 L12,21"
+                                    Stroke="#FFC9A78F" StrokeThickness="1.4"
+                                    StrokeLineCap="Round" />
+                            </Canvas>
+                          </Border>
+                          <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                              <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="Bold" />
+                              <Border IsVisible="{Binding IsRecommended}" CornerRadius="7"
+                                      Padding="7,2" BorderBrush="#FFFF8C29"
+                                      BorderThickness="1" Background="#22FF8C29">
+                                <TextBlock Text="✦ PROPONOWANE" FontSize="9"
+                                           FontWeight="Bold" Foreground="#FFFF8C29" />
+                              </Border>
+                            </StackPanel>
+                            <TextBlock Text="{Binding VersionDisplay}" FontSize="11"
+                                       Foreground="#D8C7BA" />
+                            <TextBlock Text="{Binding ActionText}" FontSize="11"
+                                       Foreground="#FFFFA040" />
+                          </StackPanel>
+                          <Grid Grid.Column="2" Width="28" Height="28"
+                                VerticalAlignment="Center">
+                            <Ellipse Stroke="White" StrokeThickness="1.4"
+                                     Fill="Transparent" Width="28" Height="28" />
+                            <Path IsVisible="{Binding IsSelected}"
+                                  Data="M7,14 L12,19 L21,8"
+                                  Stroke="#FF72E6A0" StrokeThickness="2.4"
+                                  StrokeLineCap="Round"
+                                  HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            <Path IsVisible="{Binding !IsSelected}"
+                                  Data="M8,8 L20,20 M20,8 L8,20"
+                                  Stroke="#FFFF5A60" StrokeThickness="2"
+                                  StrokeLineCap="Round" HorizontalAlignment="Center"
+                                  VerticalAlignment="Center" />
+                          </Grid>
+                        </Grid>
+                      </Button>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </ScrollViewer>
+              <StackPanel Spacing="5">
+                <TextBlock Text="Dlaczego proponujemy ten mod?" FontSize="12"
+                           FontWeight="Bold" Foreground="#FFFFA040" />
+                <TextBlock Text="{Binding ConflictResolutionRecommendationReason}"
+                           FontSize="12" TextWrapping="Wrap" />
+              </StackPanel>
+              <Grid ColumnDefinitions="*,*" ColumnSpacing="12" Margin="0,4,0,0">
+                <Button Classes="dynamic-push neon-pill neon-orange" Height="48"
+                        AutomationProperties.Name="Zastosuj decyzję o konflikcie"
+                        HorizontalAlignment="Stretch"
+                        Command="{Binding ApplyConflictResolutionCommand}">
+                  <StackPanel Classes="neon-pill-content">
+                    <Path Classes="neon-pill-icon" Data="{StaticResource NeonIconConfirm}" />
+                    <TextBlock Text="ZASTOSUJ" />
+                  </StackPanel>
+                </Button>
+                <Button Grid.Column="1" Classes="dynamic-push neon-pill neon-red"
+                        AutomationProperties.Name="Nic nie rób"
+                        Height="48" HorizontalAlignment="Stretch"
+                        Command="{Binding DoNothingAboutConflictCommand}">
+                  <StackPanel Classes="neon-pill-content">
+                    <Path Classes="neon-pill-icon" Data="{StaticResource NeonIconCancel}" />
+                    <TextBlock Text="NIC NIE RÓB" />
+                  </StackPanel>
+                </Button>
+              </Grid>
+            </StackPanel>
+          </ContentControl>
         </Grid>
         <Grid IsVisible="{Binding IsLoadOrderModalOpen}" HorizontalAlignment="Center"
               VerticalAlignment="Center" Width="720" MaxHeight="680" Margin="18">
@@ -710,16 +1146,27 @@
             <StackPanel Spacing="15">
               <StackPanel Orientation="Horizontal" Spacing="10">
                 <Viewbox Width="22" Height="22" VerticalAlignment="Center">
-                  <Path Data="M9,1.5 L16,14 L2,14 Z M9,5.5 L9,9.5 M9,11.5 L9.05,11.5"
-                        Stroke="#FFFFA040" StrokeThickness="1.6"
-                        StrokeLineCap="Round" StrokeJoin="Round" />
+                  <Canvas Width="20" Height="20">
+                    <Path IsVisible="{Binding IsLoadOrderWarningVisible}"
+                          Width="20" Height="20" Canvas.Left="1" Canvas.Top="2"
+                          Data="M9,1.5 L16,14 L2,14 Z M9,5.5 L9,9.5 M9,11.5 L9.05,11.5"
+                          Stroke="#FFFFA040" StrokeThickness="1.6"
+                          StrokeLineCap="Round" StrokeJoin="Round" />
+                    <Path IsVisible="{Binding IsLoadOrderNotRequired}"
+                          Width="20" Height="20"
+                          Data="{StaticResource NeonIconConfirm}"
+                          Stroke="#FF72E6A0" StrokeThickness="1.8"
+                          StrokeLineCap="Round" StrokeJoin="Round" />
+                  </Canvas>
                 </Viewbox>
                 <TextBlock Text="{Binding LoadOrderResultTitle}" FontSize="20"
                            FontWeight="SemiBold" VerticalAlignment="Center" />
               </StackPanel>
-              <TextBlock Text="{Binding LoadOrderResultLabel}" Classes="muted" FontSize="12"
+              <TextBlock IsVisible="{Binding IsLoadOrderWarningVisible}"
+                         Text="{Binding LoadOrderResultLabel}" Classes="muted" FontSize="12"
                          TextWrapping="Wrap" />
-              <ScrollViewer MaxHeight="210" VerticalScrollBarVisibility="Auto">
+              <ScrollViewer IsVisible="{Binding IsLoadOrderWarningVisible}"
+                            MaxHeight="210" VerticalScrollBarVisibility="Auto">
                 <ItemsControl ItemsSource="{Binding LoadOrderModalMods}">
                   <ItemsControl.ItemTemplate>
                     <DataTemplate x:DataType="vm:LoadOrderDisplayMod">
@@ -749,12 +1196,17 @@
               </ScrollViewer>
               <TextBlock Text="{Binding LoadOrderResultMessage}" FontSize="12"
                          TextWrapping="Wrap" />
-              <Border Height="1" Background="#3AFFFFFF" />
-              <TextBlock Text="Jeśli posortujesz:" FontSize="13" FontWeight="Bold" />
-              <TextBlock Text="{Binding LoadOrderResultNotice}" Foreground="#FFFFA040"
-                         FontSize="11" TextWrapping="Wrap" />
-              <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+              <StackPanel IsVisible="{Binding IsLoadOrderWarningVisible}" Spacing="15">
+                <Border Height="1" Background="#3AFFFFFF" />
+                <TextBlock Text="Jeśli posortujesz:" FontSize="13" FontWeight="Bold" />
+                <TextBlock Text="{Binding LoadOrderResultNotice}" Foreground="#FFFFA040"
+                           FontSize="11" TextWrapping="Wrap" />
+              </StackPanel>
+              <Grid IsVisible="{Binding IsLoadOrderWarningVisible}"
+                    ColumnDefinitions="*,*" ColumnSpacing="12">
                 <Button Classes="dynamic-push neon-pill neon-orange load-order-apply-button"
+                        AutomationProperties.Name="Posortuj"
+                        AutomationProperties.HelpText="{Binding LoadOrderApplyUnavailableMessage}"
                         Height="48" HorizontalAlignment="Stretch" IsEnabled="{Binding CanApplyLoadOrder}"
                         ToolTip.Tip="{Binding LoadOrderApplyUnavailableMessage}">
                   <StackPanel Classes="neon-pill-content">
@@ -763,6 +1215,7 @@
                   </StackPanel>
                 </Button>
                 <Button Grid.Column="1" Classes="dynamic-push neon-pill neon-red"
+                        AutomationProperties.Name="Nic nie rób"
                         Height="48" HorizontalAlignment="Stretch" Command="{Binding CloseModalCommand}">
                   <StackPanel Classes="neon-pill-content">
                     <Path Classes="neon-pill-icon" Data="{StaticResource NeonIconCancel}" />
@@ -770,10 +1223,21 @@
                   </StackPanel>
                 </Button>
               </Grid>
+              <Button IsVisible="{Binding IsLoadOrderNotRequired}"
+                      Classes="dynamic-push neon-pill neon-orange"
+                      AutomationProperties.Name="OK"
+                      Height="48" HorizontalAlignment="Stretch"
+                      Command="{Binding CloseModalCommand}">
+                <StackPanel Classes="neon-pill-content">
+                  <Path Classes="neon-pill-icon" Data="{StaticResource NeonIconConfirm}" />
+                  <TextBlock Text="OK" />
+                </StackPanel>
+              </Button>
             </StackPanel>
           </ContentControl>
         </Grid>
-        <Grid IsVisible="{Binding IsDeleteConfirmationOpen}" HorizontalAlignment="Center"
+        <Grid x:Name="DeleteGameConfirmation" IsVisible="{Binding IsDeleteConfirmationOpen}"
+              KeyboardNavigation.TabNavigation="Cycle" HorizontalAlignment="Center"
               VerticalAlignment="Center" Width="420" Margin="18">
           <ContentControl Classes="modal-surface">
             <StackPanel Spacing="13">
@@ -785,10 +1249,27 @@
                          IsVisible="{Binding HasAddGameValidationMessage}"
                          Foreground="#FFFF8C75" FontSize="11" TextWrapping="Wrap" />
               <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="10">
-                <Button Classes="dynamic-push back-action" Content="Anuluj"
+                <Button x:Name="CancelDeleteGameButton" Classes="dynamic-push back-action" Content="Anuluj"
                         Command="{Binding CloseModalCommand}" />
                 <Button Classes="dynamic-push destructive-action" Content="Usuń z biblioteki"
                         Command="{Binding DeleteSelectedGameCommand}" />
+              </StackPanel>
+            </StackPanel>
+          </ContentControl>
+        </Grid>
+        <Grid IsVisible="{Binding IsDeleteBagConfirmationOpen}" HorizontalAlignment="Center"
+              VerticalAlignment="Center" Width="420" Margin="18">
+          <ContentControl Classes="modal-surface">
+            <StackPanel Spacing="13">
+              <TextBlock Text="Usuń BAG" FontSize="20" FontWeight="SemiBold" />
+              <TextBlock Text="{Binding SelectedBag.Name}" FontWeight="Bold" />
+              <TextBlock Text="Zostanie usunięty tylko zapis zestawu. Mody pozostaną w bibliotece gry."
+                         Classes="muted" TextWrapping="Wrap" FontSize="12" />
+              <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="10">
+                <Button Classes="dynamic-push back-action" Content="ANULUJ"
+                        Command="{Binding CloseModalCommand}" />
+                <Button Classes="dynamic-push destructive-action" Content="USUŃ BAG"
+                        Command="{Binding ConfirmDeleteBagCommand}" />
               </StackPanel>
             </StackPanel>
           </ContentControl>
@@ -822,6 +1303,7 @@
                 <Button Classes="dynamic-push back-action" Content="ANULUJ"
                         Command="{Binding CloseModalCommand}" />
                 <Button Classes="dynamic-push destructive-action"
+                        AutomationProperties.Name="{Binding DependentActionButtonText}"
                         Command="{Binding ConfirmSelectedModActionCommand}">
                   <TextBlock Text="{Binding DependentActionButtonText}" />
                 </Button>
@@ -915,5 +1397,18 @@
         </Border>
       </Grid>
     </Border>
+    <Grid x:Name="StartupError" IsVisible="False" ZIndex="100" Background="#B8000000">
+      <ContentControl Classes="modal-surface" Width="520" HorizontalAlignment="Center"
+                      VerticalAlignment="Center">
+        <StackPanel Spacing="16">
+          <TextBlock Text="Nie udało się uruchomić Relay." Foreground="White"
+                     FontSize="20" FontWeight="SemiBold" HorizontalAlignment="Center" />
+          <TextBlock x:Name="StartupErrorDetails" Foreground="White"
+                     TextWrapping="Wrap" TextAlignment="Center" />
+          <Button Content="ZAMKNIJ" HorizontalAlignment="Center"
+                  Click="OnCloseAfterError" />
+        </StackPanel>
+      </ContentControl>
+    </Grid>
   </Grid>
 </Window>

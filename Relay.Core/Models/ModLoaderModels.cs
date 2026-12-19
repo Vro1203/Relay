@@ -35,6 +35,7 @@ public sealed record ModLoaderPreparationResult
 public sealed record ModLoaderInstallResult
 {
     public required bool IsInstalled { get; init; }
+    public bool RequiresUserConfirmation { get; init; }
     public required bool RequiresFileReplacementConfirmation { get; init; }
     public IReadOnlyList<string> ExistingFiles { get; init; } = [];
     public ModImportResult? Deployment { get; init; }

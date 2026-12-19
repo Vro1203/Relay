@@ -13,6 +13,69 @@ namespace Relay.Tests.Infrastructure;
 public sealed class ModLoadOrderTests
 {
     [Fact]
+    public async Task EvaluatePlanned_UsesPersistedSnapshotAndRejectsChangedModData()
+    {
+        var fixture = await CreateFixtureAsync("GE");
+        try
+        {
+            var mod = CreateMod(fixture.Game, "Mod", "mod", [], "WYŁĄCZONY");
+            await AddAsync(fixture, mod);
+            var persisted = Assert.Single(await fixture.Repository.GetByGameAsync(fixture.Game.Id));
+            var planned = persisted with { Status = "AKTYWNY" };
+
+            var result = await fixture.Service.EvaluatePlannedAsync(fixture.Game, [planned]);
+            Assert.Contains(mod.Id, result.PredictedModIds);
+            Assert.Equal("WYŁĄCZONY", Assert.Single(await fixture.Repository.GetByGameAsync(fixture.Game.Id)).Status);
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                fixture.Service.EvaluatePlannedAsync(fixture.Game, [planned with { Name = "Changed" }]));
+        }
+        finally
+        {
+            await DeleteFixtureAsync(fixture);
+        }
+    }
+
+    [Fact]
+    public async Task EvaluatePlanned_UsesReplacementIdentityForUpdatedLoadRules()
+    {
+        var fixture = await CreateFixtureAsync("GE");
+        try
+        {
+            var source = CreateMod(fixture.Game, "Source", "source", []);
+            var dependency = CreateMod(fixture.Game, "Dependency", "dependency", []);
+            await AddAsync(fixture, source, dependency);
+            var persistedMods = await fixture.Repository.GetByGameAsync(fixture.Game.Id);
+            var persistedSource = persistedMods.Single(mod => mod.Id == source.Id);
+            var replacementIdentity = persistedSource.Identity! with
+            {
+                Version = "2.0.0",
+                ContentSha256 = Convert.ToHexString(
+                    SHA256.HashData(Encoding.UTF8.GetBytes("updated-source"))).ToLowerInvariant(),
+                DependencyAnalysis = persistedSource.Identity.DependencyAnalysis with
+                {
+                    Declarations = [Dependency(ModDependencyKind.Required, "dependency")]
+                }
+            };
+            var plannedMods = persistedMods
+                .Select(mod => mod.Id == source.Id
+                    ? mod with { Version = "2.0.0", Identity = replacementIdentity }
+                    : mod)
+                .ToArray();
+
+            var result = await fixture.Service.EvaluatePlannedAsync(fixture.Game, plannedMods);
+
+            AssertBefore(result, dependency, source);
+            Assert.Equal("1.0.0", Assert.Single(await fixture.Repository.GetByGameAsync(fixture.Game.Id),
+                mod => mod.Id == source.Id).Version);
+        }
+        finally
+        {
+            await DeleteFixtureAsync(fixture);
+        }
+    }
+
+    [Fact]
     public async Task Refresh_OrdersRequiredTransitiveOptionalAndLoadBeforeConstraints()
     {
         var fixture = await CreateFixtureAsync("GE");
@@ -393,6 +456,7 @@ public sealed class ModLoadOrderTests
                 fixture.Service);
             var running = new NotRunningDetector();
             var library = new ModLibraryService(fixture.Paths);
+            var operations = new GameOperationState();
             var notifications = new DependencyNotificationService(
                 fixture.Paths,
                 new SqliteGameRepository(fixture.Paths),
@@ -404,9 +468,10 @@ public sealed class ModLoadOrderTests
                     fixture.Repository,
                     library,
                     new RelayShieldService(fixture.Paths),
-                    runningGameDetector: running),
+                    runningGameDetector: running,
+                    gameOperations: operations),
                 running,
-                new GameOperationState(),
+                operations,
                 new FileOperationLogger(fixture.Paths),
                 fixture.Service);
             var deployment = new ModDeploymentVerificationResult

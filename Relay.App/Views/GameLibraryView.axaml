@@ -1,10 +1,23 @@
 ﻿<UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:Relay.App.ViewModels"
+             xmlns:controls="using:Relay.App.Controls"
              x:Class="Relay.App.Views.GameLibraryView"
              x:DataType="vm:MainWindowViewModel">
-  <ScrollViewer VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled">
-    <Border Padding="0,38,0,0">
+  <UserControl.Resources>
+    <controls:ScrollViewportEdgeFadeConverter x:Key="ScrollViewportEdgeFadeConverter" />
+    <controls:ScrollViewportEdgeBlurConverter x:Key="ScrollViewportEdgeBlurConverter" />
+  </UserControl.Resources>
+  <ScrollViewer x:Name="GameLibraryScroll" VerticalScrollBarVisibility="Hidden"
+                HorizontalScrollBarVisibility="Disabled">
+    <ScrollViewer.OpacityMask>
+      <MultiBinding Converter="{StaticResource ScrollViewportEdgeFadeConverter}">
+        <Binding Path="Offset" ElementName="GameLibraryScroll" />
+        <Binding Path="Viewport" ElementName="GameLibraryScroll" />
+        <Binding Path="Extent" ElementName="GameLibraryScroll" />
+      </MultiBinding>
+    </ScrollViewer.OpacityMask>
+    <Border Padding="0,38,0,0" ClipToBounds="False">
     <StackPanel Spacing="18" MaxWidth="1240" HorizontalAlignment="Stretch">
       <Grid ColumnDefinitions="*,Auto" Margin="4,22,4,0">
         <StackPanel Grid.Column="0" Spacing="5" Opacity="{Binding LibraryMenuOpacity}">
@@ -19,15 +32,26 @@
         </StackPanel>
       </Grid>
 
-      <ItemsControl ItemsSource="{Binding Games}" ClipToBounds="False">
+      <ItemsControl x:Name="GameLibraryList" ItemsSource="{Binding Games}" ClipToBounds="False">
         <ItemsControl.ItemTemplate>
           <DataTemplate x:DataType="vm:GameCardViewModel">
-            <Grid Height="88" Margin="20,0,20,12" ClipToBounds="False" Panel.ZIndex="{Binding OptionsZIndex}"
-                  Classes="game-card-frame-host" Classes.focused="{Binding IsFocusCard}"
-                  Opacity="{Binding FocusOpacity}" PointerPressed="OnGameCardPointerPressed">
+            <Grid Height="168" Margin="-2,-40,-2,-28" ClipToBounds="False" Panel.ZIndex="{Binding OptionsZIndex}"
+                  Opacity="{Binding FocusOpacity}">
               <Grid.Effect>
-                  <BlurEffect Radius="{Binding FocusBlurRadius}" />
+                <MultiBinding Converter="{StaticResource ScrollViewportEdgeBlurConverter}">
+                  <Binding Path="Offset" ElementName="GameLibraryScroll" />
+                  <Binding RelativeSource="{RelativeSource Self}" />
+                  <Binding ElementName="GameLibraryList" />
+                  <Binding ElementName="GameLibraryScroll" />
+                  <Binding Path="Bounds" RelativeSource="{RelativeSource Self}" />
+                  <Binding Path="Bounds" ElementName="GameLibraryScroll" />
+                  <Binding Path="Extent" ElementName="GameLibraryScroll" />
+                  <Binding Path="Viewport" ElementName="GameLibraryScroll" />
+                </MultiBinding>
               </Grid.Effect>
+              <Grid Margin="40" ClipToBounds="False"
+                    Classes="game-card-frame-host" Classes.focused="{Binding IsFocusCard}"
+                    PointerPressed="OnGameCardPointerPressed">
               <Border Classes="game-card" Classes.focused="{Binding IsFocusCard}">
                 <Grid ColumnDefinitions="64,*,Auto,Auto,Auto" ColumnSpacing="12">
                   <Border Grid.ColumnSpan="5" Margin="120,-9,120,-9" ClipToBounds="True"
@@ -43,8 +67,9 @@
                         </LinearGradientBrush>
                       </Image.OpacityMask>
                     </Image>
-                  </Border>                  <Border Grid.Column="0" Width="64" Height="64" CornerRadius="14"
-                          Classes="game-icon-glow" ClipToBounds="False" Background="#27251F">
+                  </Border>
+                  <Border Grid.Column="0" Width="64" Height="64" CornerRadius="14"
+                          Classes="game-icon-glow game-library-icon" ClipToBounds="False" Background="#27251F">
                     <Grid>
                       <Border Margin="2" CornerRadius="12" IsVisible="{Binding HasIcon}">
                         <Border.Background>
@@ -73,6 +98,7 @@
 
                   <Button x:Name="OptionsButton" Grid.Column="2"
                           Classes="card-icon-button game-options-button dynamic-push"
+                          AutomationProperties.Name="{Binding Name, StringFormat='Opcje gry: {0}'}"
                           Classes.active="{Binding IsOptionsOpen}"
                           VerticalAlignment="Center"
                           Command="{Binding $parent[UserControl].DataContext.ToggleGameOptionsCommand}"
@@ -94,6 +120,7 @@
                             IsVisible="{Binding IsUnrealEngine}" ClipToBounds="False">
                       <Button Classes="mod-library-entry-button dynamic-push"
                               Width="50" Height="50"
+                              AutomationProperties.Name="{Binding Name, StringFormat='Biblioteka modów: {0}'}"
                               Command="{Binding $parent[UserControl].DataContext.OpenModLibraryCommand}"
                               CommandParameter="{Binding}" VerticalAlignment="Center">
                         <Viewbox Width="29" Height="23" HorizontalAlignment="Center" VerticalAlignment="Center">
@@ -114,6 +141,7 @@
                             IsVisible="{Binding IsGodotEngine}" ClipToBounds="False">
                       <Button Classes="mod-library-entry-button dynamic-push"
                               Width="50" Height="50"
+                              AutomationProperties.Name="{Binding Name, StringFormat='Biblioteka modów: {0}'}"
                               Command="{Binding $parent[UserControl].DataContext.OpenModLibraryCommand}"
                               CommandParameter="{Binding}" VerticalAlignment="Center">
                         <Viewbox Width="29" Height="23" HorizontalAlignment="Center" VerticalAlignment="Center">
@@ -134,6 +162,7 @@
                             IsVisible="{Binding IsUnityEngine}" ClipToBounds="False">
                       <Button Classes="mod-library-entry-button dynamic-push"
                               Width="50" Height="50"
+                              AutomationProperties.Name="{Binding Name, StringFormat='Biblioteka modów: {0}'}"
                               Command="{Binding $parent[UserControl].DataContext.OpenModLibraryCommand}"
                               CommandParameter="{Binding}" VerticalAlignment="Center">
                         <Viewbox Width="29" Height="23" HorizontalAlignment="Center" VerticalAlignment="Center">
@@ -154,6 +183,7 @@
                             IsVisible="{Binding IsUnknownEngine}" ClipToBounds="False">
                       <Button Classes="mod-library-entry-button dynamic-push"
                               Width="50" Height="50" IsEnabled="False"
+                              AutomationProperties.Name="{Binding Name, StringFormat='Biblioteka modów niedostępna: {0}'}"
                               VerticalAlignment="Center">
                         <Viewbox Width="29" Height="23" HorizontalAlignment="Center" VerticalAlignment="Center">
                           <Canvas Width="27" Height="22">
@@ -186,7 +216,7 @@
                      Placement="BottomEdgeAlignedRight" IsLightDismissEnabled="True"
                      PlacementConstraintAdjustment="FlipY, SlideX, SlideY, ResizeY"
                      Closed="OnGameOptionsClosed">
-              <Border Classes="game-options-menu glass-surface" Margin="8">
+              <Border Classes="game-options-menu glass-surface" Margin="22">
                 <Border.Transitions>
                   <Transitions>
                     <DoubleTransition Property="Opacity" Duration="0:0:0.16" />
@@ -194,6 +224,7 @@
                 </Border.Transitions>
                 <StackPanel Spacing="2">
                   <Button Classes="game-option-item game-card-option-item" CommandParameter="{Binding}"
+                          AutomationProperties.Name="Edytuj grę"
                           Command="{Binding $parent[UserControl].DataContext.OpenEditGameModalCommand}">
                     <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
                       <Viewbox Width="16" Height="16">
@@ -207,6 +238,7 @@
                     </StackPanel>
                   </Button>
                   <Button Classes="game-option-item game-card-option-item" CommandParameter="{Binding}"
+                          AutomationProperties.Name="Otwórz folder instalacji"
                           Command="{Binding $parent[UserControl].DataContext.OpenGameFolderCommand}">
                     <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
                       <Viewbox Width="16" Height="16">
@@ -219,6 +251,7 @@
                     </StackPanel>
                   </Button>
                   <Button Classes="game-option-item game-card-option-item destructive-option"
+                          AutomationProperties.Name="Usuń z biblioteki"
                           CommandParameter="{Binding}"
                           Command="{Binding $parent[UserControl].DataContext.OpenDeleteConfirmationCommand}">
                     <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
@@ -234,6 +267,7 @@
                 </StackPanel>
               </Border>
               </Popup>
+              </Grid>
             </Grid>
           </DataTemplate>
         </ItemsControl.ItemTemplate>

@@ -1,0 +1,119 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:input="using:Avalonia.Input"
+             xmlns:vm="using:Relay.App.ViewModels"
+             xmlns:views="using:Relay.App.Views"
+             xmlns:controls="using:Relay.App.Controls"
+             x:Class="Relay.App.Views.BagModalView"
+             x:DataType="vm:MainWindowViewModel"
+             input:KeyboardNavigation.TabNavigation="Cycle"
+             ClipToBounds="False">
+  <UserControl.Resources>
+    <controls:ScrollViewportEdgeBlurConverter x:Key="ScrollViewportEdgeBlurConverter" />
+    <controls:ScrollViewportEdgeFadeConverter x:Key="ScrollViewportEdgeFadeConverter" />
+  </UserControl.Resources>
+  <ContentControl Classes="modal-surface" Width="680" MaxHeight="650">
+    <Grid RowDefinitions="Auto,Auto,*,Auto,Auto" RowSpacing="10">
+      <StackPanel Spacing="3">
+        <TextBlock Text="{Binding BagModalTitle}" FontSize="22" FontWeight="SemiBold" />
+        <TextBlock Text="{Binding SelectedGame.Name}" Classes="muted" FontSize="11" />
+      </StackPanel>
+
+      <StackPanel Grid.Row="1" Spacing="5">
+        <TextBlock Text="Nazwa BAGU" Classes="muted" FontSize="11" />
+        <TextBox x:Name="BagNameInput" Text="{Binding BagName, Mode=TwoWay}" AutomationProperties.Name="Nazwa BAGU"
+                 Watermark="Nazwa zestawu"
+                 FontSize="14" Height="42" />
+      </StackPanel>
+
+      <ScrollViewer x:Name="BagModScroll" Grid.Row="2" MaxHeight="390"
+                    VerticalScrollBarVisibility="Auto"
+                    HorizontalScrollBarVisibility="Disabled">
+        <ScrollViewer.OpacityMask>
+          <MultiBinding Converter="{StaticResource ScrollViewportEdgeFadeConverter}">
+            <Binding Path="Offset" ElementName="BagModScroll" />
+            <Binding Path="Viewport" ElementName="BagModScroll" />
+            <Binding Path="Extent" ElementName="BagModScroll" />
+          </MultiBinding>
+        </ScrollViewer.OpacityMask>
+        <ItemsControl x:Name="BagModList" ItemsSource="{Binding BagModSelections}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:BagModSelectionViewModel">
+              <Border Margin="0,4" Classes="settings-tile" Padding="10">
+                <Border.Effect>
+                  <MultiBinding Converter="{StaticResource ScrollViewportEdgeBlurConverter}">
+                    <Binding Path="Offset" ElementName="BagModScroll" />
+                    <Binding RelativeSource="{RelativeSource Self}" />
+                    <Binding ElementName="BagModList" />
+                    <Binding ElementName="BagModScroll" />
+                    <Binding Path="Bounds" RelativeSource="{RelativeSource Self}" />
+                    <Binding Path="Bounds" ElementName="BagModScroll" />
+                    <Binding Path="Extent" ElementName="BagModScroll" />
+                    <Binding Path="Viewport" ElementName="BagModScroll" />
+                  </MultiBinding>
+                </Border.Effect>
+                <Grid ColumnDefinitions="42,*,Auto" ColumnSpacing="10">
+                  <views:ModIconView Width="42" Height="42" DataContext="{Binding Icon}" />
+                  <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                    <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="SemiBold" />
+                    <TextBlock Text="{Binding Version}" Classes="muted" FontSize="10" />
+                    <TextBlock Text="Zmieniona wersja"
+                               Foreground="{StaticResource AccentBrush}" FontSize="9"
+                               IsVisible="{Binding WasVersionChanged}" />
+                    <TextBlock Text="Brakujący mod"
+                               Foreground="#FF888C" FontSize="9"
+                               IsVisible="{Binding IsMissing}" />
+                  </StackPanel>
+                  <Button Grid.Column="2"
+                          Classes="bag-mod-toggle dynamic-push"
+                          AutomationProperties.Name="{Binding Name, StringFormat='Przełącz moda w BAGU: {0}'}"
+                          AutomationProperties.HelpText="{Binding StatusLabel}"
+                          Classes.active="{Binding IsStatusActive}"
+                          Classes.inactive="{Binding IsStatusInactive}"
+                          Command="{Binding $parent[UserControl].DataContext.ToggleBagModSelectionCommand}"
+                          CommandParameter="{Binding}">
+                    <TextBlock Text="{Binding StatusLabel}" FontSize="10" FontWeight="Bold"
+                               Foreground="#FFFFFF" VerticalAlignment="Center" />
+                  </Button>
+                </Grid>
+              </Border>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </ScrollViewer>
+
+      <TextBlock Grid.Row="3" Text="{Binding BagValidationMessage}"
+                 IsVisible="{Binding HasBagValidationMessage}"
+                 Foreground="#FFFF8C75" FontSize="11" TextWrapping="Wrap" />
+
+      <Grid Grid.Row="4" ColumnDefinitions="*,*"
+            Margin="0,4,0,0" ColumnSpacing="10">
+        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="12">
+          <TextBlock Classes="muted" FontSize="11"
+                     Text="{Binding BagEnabledCount, StringFormat='Włączone modów: {0}'}" />
+          <TextBlock Classes="muted" FontSize="11"
+                     Text="{Binding BagDisabledCount, StringFormat='Wyłączone modów: {0}'}" />
+        </StackPanel>
+        <StackPanel Grid.Column="1" Orientation="Horizontal"
+                    HorizontalAlignment="Right" Spacing="8">
+          <Button Classes="dynamic-push neon-pill neon-red"
+                  AutomationProperties.Name="Anuluj"
+                  Command="{Binding CloseModalCommand}">
+            <StackPanel Classes="neon-pill-content">
+              <Path Classes="neon-pill-icon" Data="{StaticResource NeonIconCancel}" />
+              <TextBlock Text="ANULUJ" />
+            </StackPanel>
+          </Button>
+          <Button Classes="dynamic-push neon-pill neon-orange"
+                  AutomationProperties.Name="{Binding BagModalActionText}"
+                  Command="{Binding SaveBagCommand}">
+            <StackPanel Classes="neon-pill-content">
+              <Path Classes="neon-pill-icon" Data="{StaticResource NeonIconConfirm}" />
+              <TextBlock Text="{Binding BagModalActionText}" />
+            </StackPanel>
+          </Button>
+        </StackPanel>
+      </Grid>
+    </Grid>
+  </ContentControl>
+</UserControl>

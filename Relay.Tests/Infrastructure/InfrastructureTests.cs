@@ -18,6 +18,223 @@ namespace Relay.Tests.Infrastructure;
 public sealed class InfrastructureTests
 {
     [Fact]
+    public async Task BagActivationSurvivesServiceRestartAndDeactivationRestoresOriginalState()
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            var paths = new AppDataPaths(root);
+            await new SqliteDatabaseInitializer(paths).InitializeAsync();
+
+            var gameDirectory = Path.Combine(root, "synthetic-game");
+            Directory.CreateDirectory(gameDirectory);
+            var originalGameFile = Path.Combine(gameDirectory, "game.pck");
+            await File.WriteAllBytesAsync(originalGameFile, "synthetic original game content"u8.ToArray());
+            string originalGameHash;
+            await using (var originalStream = File.OpenRead(originalGameFile))
+            {
+                var originalGameSha256 = await SHA256.HashDataAsync(originalStream);
+                originalGameHash = Convert.ToHexString(originalGameSha256);
+            }
+
+            var games = new SqliteGameRepository(paths);
+            var game = new Game
+            {
+                Name = "Bag restart fixture",
+                InstallPath = gameDirectory,
+                EngineStatus = "GE"
+            };
+            await games.UpsertAsync(game);
+
+            var pakDirectory = Path.Combine(gameDirectory, "Content", "Paks", "~mods");
+            Directory.CreateDirectory(pakDirectory);
+            var archive = Path.Combine(root, "synthetic-mod.zip");
+            using (var zip = ZipFile.Open(archive, ZipArchiveMode.Create))
+            {
+                await using var stream = zip.CreateEntry("fixture.pak").Open();
+                await stream.WriteAsync("test synthetic mod"u8.ToArray());
+            }
+            var modRepository = new SqliteModRepository(paths);
+            var warehouse = new ModWarehouseService(paths);
+            var firstShield = new FakeRelayShield(actualHashes: true);
+            var firstRunning = new FakeRunningGameDetector(false);
+            var firstLibrary = new ModLibraryService(
+                paths,
+                warehouse,
+                firstShield,
+                gameRepository: games,
+                runningGameDetector: firstRunning,
+                shieldResults: new ModShieldResults(paths));
+            var imported = await firstLibrary.ImportAsync(
+                game.Id,
+                game.Name,
+                gameDirectory,
+                archive);
+            var mod = new Mod
+            {
+                Id = imported.ModId,
+                GameId = game.Id,
+                Name = imported.Name,
+                ArchivePath = imported.ArchivePath,
+                ArchiveSize = imported.ArchiveSize,
+                Format = imported.Format,
+                ModType = imported.ModType,
+                Status = "WYŁĄCZONY",
+                Identity = imported.Identity
+            };
+            await modRepository.UpsertAsync(mod);
+
+            var firstOperations = new GameOperationState();
+            var firstShieldResults = new ModShieldResults(paths);
+            var firstConfiguration = new ModConfigurationService(
+                paths,
+                games,
+                modRepository,
+                firstLibrary,
+                firstShieldResults,
+                new FakeRunningGameDetector(false),
+                firstOperations);
+            var firstBagRepository = new SqliteBagRepository(paths);
+            var firstBags = new BagService(
+                firstBagRepository,
+                modRepository,
+                configuration: firstConfiguration,
+                shieldResults: firstShieldResults,
+                relayShield: firstShield,
+                gameOperations: firstOperations);
+            var bag = await firstBags.CreateAsync(
+                game.Id,
+                "Restart fixture BAG",
+                [new BagModSelection { ModId = mod.Id, IsActive = true }]);
+
+            var activation = await firstBags.ActivateAsync(game.Id, bag.Id);
+            Assert.True(activation.Success, activation.ErrorMessage);
+            Assert.Equal(
+                "AKTYWNY",
+                Assert.Single(await modRepository.GetByGameAsync(game.Id)).Status);
+            Assert.True(Assert.Single(await firstBags.GetByGameAsync(game.Id)).IsActive);
+
+            var restartedModRepository = new SqliteModRepository(paths);
+            var restartedGames = new SqliteGameRepository(paths);
+            var restartedOperations = new GameOperationState();
+            var restartedLibrary = new ConfigurationTestModLibraryService();
+            var restartedShieldResults = new ModShieldResults(paths);
+            var restartedRelayShield = new FakeRelayShield(actualHashes: true);
+            var restartedConfiguration = new ModConfigurationService(
+                paths,
+                restartedGames,
+                restartedModRepository,
+                restartedLibrary,
+                restartedShieldResults,
+                new FakeRunningGameDetector(false),
+                restartedOperations);
+            var restartedBagRepository = new SqliteBagRepository(paths);
+            var restartedBags = new BagService(
+                restartedBagRepository,
+                restartedModRepository,
+                configuration: restartedConfiguration,
+                shieldResults: restartedShieldResults,
+                relayShield: restartedRelayShield,
+                gameOperations: restartedOperations);
+
+            var persistedBag = Assert.Single(
+                await restartedBags.GetByGameAsync(game.Id),
+                candidate => candidate.IsActive);
+            Assert.Equal(bag.Id, persistedBag.Id);
+            Assert.Equal(
+                "AKTYWNY",
+                Assert.Single(await restartedModRepository.GetByGameAsync(game.Id)).Status);
+
+            var deactivation = await restartedBags.DeactivateAsync(game.Id);
+            Assert.True(deactivation.Success, deactivation.ErrorMessage);
+            Assert.Equal(
+                "WYŁĄCZONY",
+                Assert.Single(await restartedModRepository.GetByGameAsync(game.Id)).Status);
+            Assert.Null((await restartedBagRepository.GetSwitchStateAsync(game.Id))?.ActiveBagId);
+
+            var actualGameBytes = await File.ReadAllBytesAsync(originalGameFile);
+            Assert.Equal(
+                originalGameHash,
+                Convert.ToHexString(SHA256.HashData(actualGameBytes)));
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task BagDeactivationRestoresDisabledModAndWithdrawsItsDeployedFile()
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            var paths = new AppDataPaths(root);
+            await new SqliteDatabaseInitializer(paths).InitializeAsync();
+            var gameDirectory = Path.Combine(root, "game");
+            var pakDirectory = Path.Combine(gameDirectory, "Content", "Paks", "~mods");
+            Directory.CreateDirectory(pakDirectory);
+            var game = new Game { Name = "Fixture", InstallPath = gameDirectory, EngineName = "UE" };
+            var games = new SqliteGameRepository(paths);
+            await games.UpsertAsync(game);
+            var mods = new SqliteModRepository(paths);
+            var warehouse = new ModWarehouseService(paths);
+            var shield = new FakeRelayShield(actualHashes: true);
+            var shieldResults = new ModShieldResults(paths);
+            var running = new FakeRunningGameDetector(false);
+            var library = new ModLibraryService(paths, warehouse, shield,
+                gameRepository: games, runningGameDetector: running, shieldResults: shieldResults);
+            var archive = Path.Combine(root, "mod.zip");
+            using (var zip = ZipFile.Open(archive, ZipArchiveMode.Create))
+            {
+                await using var stream = zip.CreateEntry("fixture.pak").Open();
+                await stream.WriteAsync("test package"u8.ToArray());
+            }
+            var imported = await library.ImportAsync(game.Id, game.Name, gameDirectory, archive);
+            var mod = new Mod
+            {
+                Id = imported.ModId, GameId = game.Id, Name = imported.Name,
+                ArchivePath = imported.ArchivePath, ArchiveSize = imported.ArchiveSize,
+                Format = imported.Format, ModType = imported.ModType,
+                Status = "WYŁĄCZONY", Identity = imported.Identity
+            };
+            await mods.UpsertAsync(mod);
+            await shieldResults.RecordAsync(mod, imported.ArchiveScan!, imported.ExtractedScan);
+            var operations = new GameOperationState();
+            var configuration = new ModConfigurationService(
+                paths, games, mods, library, shieldResults, running, operations);
+            var bagRepository = new SqliteBagRepository(paths);
+            var bags = new BagService(
+                bagRepository, mods, configuration: configuration, gameOperations: operations);
+            var bag = await bags.CreateAsync(game.Id, "BAG",
+                [new BagModSelection { ModId = mod.Id, IsActive = true }]);
+
+            var activation = await bags.ActivateAsync(game.Id, bag.Id);
+
+            Assert.True(activation.Success, activation.ErrorMessage);
+            var deployedPath = Path.Combine(pakDirectory, "fixture.pak");
+            Assert.True(File.Exists(deployedPath));
+            Assert.Equal("test package", await File.ReadAllTextAsync(deployedPath));
+            Assert.Equal("AKTYWNY", Assert.Single(await mods.GetByGameAsync(game.Id)).Status);
+
+            var restarted = new BagService(new SqliteBagRepository(paths),
+                new SqliteModRepository(paths), configuration: configuration, gameOperations: operations);
+            var deactivation = await restarted.DeactivateAsync(game.Id);
+
+            Assert.True(deactivation.Success, deactivation.ErrorMessage);
+            Assert.Equal("WYŁĄCZONY", Assert.Single(await mods.GetByGameAsync(game.Id)).Status);
+            Assert.False(File.Exists(deployedPath));
+            Assert.False(Assert.Single(await restarted.GetByGameAsync(game.Id)).IsActive);
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task ModConfiguration_RestoresPerGameStateAndPersistsVersion()
     {
         var root = CreateTemporaryDirectory();
@@ -56,6 +273,7 @@ public sealed class InfrastructureTests
             await shieldResults.RecordAsync(second, ScanResult(secondArchive, "CLEAN"), null);
 
             var library = new ConfigurationTestModLibraryService();
+            var gameOperations = new GameOperationState();
             var service = new ModConfigurationService(
                 paths,
                 games,
@@ -63,7 +281,7 @@ public sealed class InfrastructureTests
                 library,
                 shieldResults,
                 new FakeRunningGameDetector(false),
-                new GameOperationState());
+                gameOperations);
             var snapshot = await service.SaveAsync(game.Id);
 
             Assert.Single(await service.GetAllAsync(game.Id));
@@ -86,6 +304,17 @@ public sealed class InfrastructureTests
             Assert.Equal("AKTYWNY", restored.Single(mod => mod.Id == first.Id).Status);
             Assert.Equal("WYŁĄCZONY", restored.Single(mod => mod.Id == second.Id).Status);
             Assert.Equal(2, result.UpdatedMods.Count);
+
+            await repository.UpsertAsync(first with { Status = "WYŁĄCZONY" });
+            await repository.UpsertAsync(second with { Status = "AKTYWNY" });
+            ModConfigurationRestoreResult nestedRestore;
+            using (gameOperations.BeginOperation(game.Id))
+                nestedRestore = await service.RestoreWithinOperationAsync(game.Id, snapshot.Id);
+
+            Assert.True(nestedRestore.Success, nestedRestore.ErrorMessage);
+            restored = await repository.GetByGameAsync(game.Id);
+            Assert.Equal("AKTYWNY", restored.Single(mod => mod.Id == first.Id).Status);
+            Assert.Equal("WYŁĄCZONY", restored.Single(mod => mod.Id == second.Id).Status);
             Assert.Empty(await service.GetAllAsync(Guid.NewGuid()));
         }
         finally
@@ -444,6 +673,87 @@ public sealed class InfrastructureTests
         }
     }
 
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public void ModWarehouse_DoesNotOverwriteUnverifiedExistingFolderManifest(bool gameFolder, bool corruptManifest)
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            var warehouse = new ModWarehouseService(new AppDataPaths(root));
+            var game = new Game { Name = "Warehouse safety", InstallPath = root };
+            var mod = new Mod { GameId = game.Id, Name = "Selected archive" };
+            var folder = gameFolder
+                ? warehouse.EnsureGameFolder(game)
+                : warehouse.EnsureModFolder(game, mod);
+            var manifest = Path.Combine(folder, ".relay-manifest.json");
+            if (corruptManifest)
+                File.WriteAllText(manifest, "{invalid");
+            else
+                File.Delete(manifest);
+            var preserved = Path.Combine(folder, "preserved.dat");
+            File.WriteAllText(preserved, "original");
+
+            Assert.Throws<IOException>(() =>
+            {
+                if (gameFolder)
+                    warehouse.EnsureGameFolder(game);
+                else
+                    warehouse.EnsureModFolder(game, mod);
+            });
+            Assert.Equal(corruptManifest, File.Exists(manifest));
+            if (corruptManifest)
+                Assert.Equal("{invalid", File.ReadAllText(manifest));
+            Assert.Equal("original", File.ReadAllText(preserved));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ModWarehouse_RejectsDuplicateFolderIdentities(bool gameFolder)
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            var warehouse = new ModWarehouseService(new AppDataPaths(root));
+            var game = new Game { Name = "Warehouse safety", InstallPath = root };
+            var mod = new Mod { GameId = game.Id, Name = "Selected archive" };
+            var original = gameFolder
+                ? warehouse.EnsureGameFolder(game)
+                : warehouse.EnsureModFolder(game, mod);
+            var duplicate = Path.Combine(Path.GetDirectoryName(original)!, "duplicate");
+            Directory.CreateDirectory(duplicate);
+            var originalManifest = Path.Combine(original, ".relay-manifest.json");
+            var duplicateManifest = Path.Combine(duplicate, ".relay-manifest.json");
+            File.Copy(originalManifest, duplicateManifest);
+            var manifestContents = File.ReadAllText(originalManifest);
+
+            var error = Assert.Throws<InvalidDataException>(() =>
+            {
+                if (gameFolder)
+                    warehouse.EnsureGameFolder(game);
+                else
+                    warehouse.StageDeleteMod(game, mod);
+            });
+
+            Assert.Contains("więcej niż jeden", error.Message);
+            Assert.Equal(manifestContents, File.ReadAllText(originalManifest));
+            Assert.Equal(manifestContents, File.ReadAllText(duplicateManifest));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
     [Fact]
     public async Task RelayShieldHistory_ScopedResultsCannotLeakBetweenGames()
     {
@@ -519,7 +829,8 @@ public sealed class InfrastructureTests
             var results = new ModShieldResults(paths);
             var shield = new FakeRelayShield(actualHashes: true, workStatus: "THREAT_FOUND");
             var library = new ModLibraryService(paths, new ModWarehouseService(paths), shield);
-            var safeScan = new SafeScanService(paths, repository, library, shield, results);
+            var safeScan = new SafeScanService(
+                paths, repository, library, shield, results, gameOperations: new GameOperationState());
 
             var threatened = await safeScan.ScanAsync(game, [mod]);
             Assert.Equal(1, threatened.Threats);
@@ -528,10 +839,83 @@ public sealed class InfrastructureTests
             Assert.Equal(1, threatSummary.Threats);
 
             var cleanShield = new FakeRelayShield(actualHashes: true);
-            var cleanScan = new SafeScanService(paths, repository, library, cleanShield, results);
+            var cleanScan = new SafeScanService(
+                paths, repository, library, cleanShield, results, gameOperations: new GameOperationState());
             var clean = await cleanScan.ScanAsync(game, [mod]);
             Assert.Equal(1, clean.Clean);
             Assert.Equal(100, (await new ModShieldResults(paths).GetSummaryAsync(game.Id, [mod])).Percent);
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    [InlineData(null)]
+    public async Task SafeScan_ReportsFailedRestoreAndRetainsIncompleteRecovery(bool? rollbackCompleted)
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            var paths = new AppDataPaths(root);
+            await new SqliteDatabaseInitializer(paths).InitializeAsync();
+            var game = new Game { Name = "Fixture", InstallPath = root };
+            await new SqliteGameRepository(paths).UpsertAsync(game);
+            var archive = Path.Combine(root, "fixture.zip");
+            await File.WriteAllTextAsync(archive, "benign fixture");
+            var mod = new Mod { GameId = game.Id, Name = "Fixture", ArchivePath = archive, Status = "AKTYWNY" };
+            var repository = new SqliteModRepository(paths);
+            await repository.UpsertAsync(mod);
+            var shield = new FakeRelayShield(actualHashes: true);
+            var library = new ConfigurationTestModLibraryService(mod.Id, rollbackCompleted);
+            var safeScan = new SafeScanService(
+                paths, repository, library, shield, gameOperations: new GameOperationState());
+
+            var result = await safeScan.ScanAsync(game, [mod]);
+
+            Assert.Equal(1, result.Clean);
+            Assert.Equal(1, result.Errors);
+            Assert.Empty(result.RestoredModIds);
+            Assert.Contains("Symulowany błąd", Assert.Single(result.UpdatedMods).ErrorMessage);
+            Assert.Equal(rollbackCompleted != true, await safeScan.HasPendingRecoveryAsync(game.Id));
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task SafeScan_InterruptedRestoreRequiresInvestigationBeforeRetry()
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            var paths = new AppDataPaths(root);
+            await new SqliteDatabaseInitializer(paths).InitializeAsync();
+            var game = new Game { Name = "Fixture", InstallPath = root };
+            await new SqliteGameRepository(paths).UpsertAsync(game);
+            var archive = Path.Combine(root, "fixture.zip");
+            await File.WriteAllTextAsync(archive, "benign fixture");
+            var mod = new Mod { GameId = game.Id, Name = "Fixture", ArchivePath = archive, Status = "AKTYWNY" };
+            var repository = new SqliteModRepository(paths);
+            await repository.UpsertAsync(mod);
+            var library = new ConfigurationTestModLibraryService { ThrowOnInstall = true };
+            var safeScan = new SafeScanService(
+                paths, repository, library, new FakeRelayShield(actualHashes: true),
+                gameOperations: new GameOperationState());
+
+            await Assert.ThrowsAsync<IOException>(() => safeScan.ScanAsync(game, [mod]));
+            Assert.True(await safeScan.HasPendingRecoveryAsync(game.Id));
+            library.ThrowOnInstall = false;
+            await Assert.ThrowsAsync<InvalidOperationException>(() => safeScan.RecoverInterruptedSessionsAsync());
+            Assert.True(await safeScan.HasPendingRecoveryAsync(game.Id));
+            Assert.DoesNotContain(library.Transitions, transition => transition.Status == "AKTYWNY");
         }
         finally
         {
@@ -559,7 +943,8 @@ public sealed class InfrastructureTests
                 afterScan: path => File.WriteAllText(path, "modified"));
             var library = new ModLibraryService(paths, new ModWarehouseService(paths), shield);
             var results = new ModShieldResults(paths);
-            var result = await new SafeScanService(paths, repository, library, shield, results)
+            var result = await new SafeScanService(
+                    paths, repository, library, shield, results, gameOperations: new GameOperationState())
                 .ScanAsync(game, [mod]);
             Assert.Equal(0, result.Clean);
             Assert.Equal(1, result.Errors);
@@ -598,7 +983,8 @@ public sealed class InfrastructureTests
             await repository.UpsertAsync(mod);
             var shield = new FakeRelayShield();
             var library = new ModLibraryService(paths, new ModWarehouseService(paths), shield);
-            var safeScan = new SafeScanService(paths, repository, library, shield);
+            var safeScan = new SafeScanService(
+                paths, repository, library, shield, gameOperations: new GameOperationState());
 
             var error = await Assert.ThrowsAsync<InvalidOperationException>(() => safeScan.ScanAsync(game, [mod]));
             Assert.Contains("istniejącego wcześniej pliku", error.Message);
@@ -606,6 +992,78 @@ public sealed class InfrastructureTests
             Assert.Equal("original", await File.ReadAllTextAsync(destination));
             Assert.True(await safeScan.HasPendingRecoveryAsync(game.Id));
             Assert.Equal("OSTRZEŻENIE", Assert.Single(await repository.GetByGameAsync(game.Id)).Status);
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task SafeScanRecovery_AddsRestoreProgressWithoutChangingLegacySession()
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            var paths = new AppDataPaths(root);
+            paths.EnsureDirectories();
+            var sessionId = Guid.NewGuid();
+            var gameId = Guid.NewGuid();
+            var activeIds = JsonSerializer.Serialize(new[] { Guid.NewGuid().ToString("D") });
+            await using (var connection = new SqliteConnection(
+                             $"Data Source={paths.ShieldDatabasePath};Mode=ReadWriteCreate"))
+            {
+                await connection.OpenAsync();
+                await using var command = connection.CreateCommand();
+                command.CommandText = """
+                    CREATE TABLE SafeScanSessions (
+                        Id TEXT NOT NULL PRIMARY KEY,
+                        GameId TEXT NOT NULL,
+                        GameInstallPath TEXT NOT NULL,
+                        ActiveModIdsJson TEXT NOT NULL,
+                        CleanModIdsJson TEXT NOT NULL,
+                        BlockedModIdsJson TEXT NOT NULL,
+                        State TEXT NOT NULL,
+                        UpdatedAt TEXT NOT NULL
+                    );
+                    INSERT INTO SafeScanSessions
+                        (Id, GameId, GameInstallPath, ActiveModIdsJson, CleanModIdsJson,
+                         BlockedModIdsJson, State, UpdatedAt)
+                    VALUES ($id, $game, $path, $active, '[]', '[]', 'RESTORE_IN_PROGRESS', $time);
+                    """;
+                command.Parameters.AddWithValue("$id", sessionId.ToString("D"));
+                command.Parameters.AddWithValue("$game", gameId.ToString("D"));
+                command.Parameters.AddWithValue("$path", root);
+                command.Parameters.AddWithValue("$active", activeIds);
+                command.Parameters.AddWithValue("$time", DateTimeOffset.UtcNow.ToString("O"));
+                await command.ExecuteNonQueryAsync();
+            }
+
+            var safeScan = new SafeScanService(
+                paths,
+                new SqliteModRepository(paths),
+                new ModLibraryService(paths),
+                new FakeRelayShield(),
+                gameOperations: new GameOperationState());
+            await Assert.ThrowsAsync<InvalidOperationException>(
+                () => safeScan.RecoverInterruptedSessionsAsync());
+
+            await using var verify = new SqliteConnection(
+                $"Data Source={paths.ShieldDatabasePath};Mode=ReadOnly");
+            await verify.OpenAsync();
+            await using var state = verify.CreateCommand();
+            state.CommandText = """
+                SELECT State, ActiveModIdsJson, RestoredModIdsJson
+                FROM SafeScanSessions
+                WHERE Id = $id;
+                """;
+            state.Parameters.AddWithValue("$id", sessionId.ToString("D"));
+            await using var reader = await state.ExecuteReaderAsync();
+            Assert.True(await reader.ReadAsync());
+            Assert.Equal("RESTORE_IN_PROGRESS", reader.GetString(0));
+            Assert.Equal(activeIds, reader.GetString(1));
+            Assert.Equal("[]", reader.GetString(2));
         }
         finally
         {
@@ -632,7 +1090,8 @@ public sealed class InfrastructureTests
             var shield = new FakeRelayShield(actualHashes: true);
             var library = new ModLibraryService(paths, new ModWarehouseService(paths), shield);
             var results = new ModShieldResults(paths);
-            var safeScan = new SafeScanService(paths, repository, library, shield, results);
+            var safeScan = new SafeScanService(
+                paths, repository, library, shield, results, gameOperations: new GameOperationState());
             await safeScan.ScanAsync(game, []);
             await results.RecordAsync(mod, ScanResult(archive, "CLEAN"), null);
             await File.WriteAllTextAsync(archive, "modified");
@@ -665,6 +1124,61 @@ public sealed class InfrastructureTests
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    [InlineData(null)]
+    public async Task SafeScanRecovery_ReportsRestoreFailureWithoutDiscardingUncertainState(bool? rollbackCompleted)
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            var paths = new AppDataPaths(root);
+            await new SqliteDatabaseInitializer(paths).InitializeAsync();
+            var game = new Game { Name = "Fixture", InstallPath = root };
+            await new SqliteGameRepository(paths).UpsertAsync(game);
+            var archive = Path.Combine(root, "fixture.zip");
+            await File.WriteAllTextAsync(archive, "benign fixture");
+            var mod = new Mod { GameId = game.Id, Name = "Fixture", ArchivePath = archive, Status = "WYŁĄCZONY" };
+            var repository = new SqliteModRepository(paths);
+            await repository.UpsertAsync(mod);
+            var results = new ModShieldResults(paths);
+            var safeScan = new SafeScanService(paths, repository,
+                new ConfigurationTestModLibraryService(mod.Id, rollbackCompleted),
+                new FakeRelayShield(actualHashes: true), results,
+                gameOperations: new GameOperationState());
+            await safeScan.ScanAsync(game, []);
+            await results.RecordAsync(mod, ScanResult(archive, "CLEAN"), null);
+            await using (var connection = new SqliteConnection($"Data Source={paths.ShieldDatabasePath}"))
+            {
+                await connection.OpenAsync();
+                await using var command = connection.CreateCommand();
+                command.CommandText = """
+                    INSERT INTO SafeScanSessions
+                        (Id, GameId, GameInstallPath, ActiveModIdsJson, CleanModIdsJson, BlockedModIdsJson, State, UpdatedAt)
+                    VALUES ($id, $game, $path, $mods, $mods, '[]', 'SCAN_COMPLETE', $time);
+                    """;
+                command.Parameters.AddWithValue("$id", Guid.NewGuid().ToString("D"));
+                command.Parameters.AddWithValue("$game", game.Id.ToString("D"));
+                command.Parameters.AddWithValue("$path", root);
+                command.Parameters.AddWithValue("$mods", JsonSerializer.Serialize(new[] { mod.Id.ToString("D") }));
+                command.Parameters.AddWithValue("$time", DateTimeOffset.UtcNow.ToString("O"));
+                await command.ExecuteNonQueryAsync();
+            }
+
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(
+                () => safeScan.RecoverInterruptedSessionsAsync());
+            Assert.Contains("Symulowany błąd instalacji", error.Message);
+            Assert.Equal(rollbackCompleted != true, await safeScan.HasPendingRecoveryAsync(game.Id));
+            Assert.Equal("BŁĄD", Assert.Single(await repository.GetByGameAsync(game.Id)).Status);
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Theory]
     [InlineData("RECOVERY_REQUIRED")]
     [InlineData("STARTED")]
     public async Task SafeScanRecovery_PreservesFailedWithdrawalForManualInvestigation(string sessionState)
@@ -681,7 +1195,8 @@ public sealed class InfrastructureTests
             await repository.UpsertAsync(mod);
             var shield = new FakeRelayShield();
             var library = new ModLibraryService(paths, new ModWarehouseService(paths), shield);
-            var safeScan = new SafeScanService(paths, repository, library, shield);
+            var safeScan = new SafeScanService(
+                paths, repository, library, shield, gameOperations: new GameOperationState());
             await safeScan.RecoverInterruptedSessionsAsync();
             await using (var connection = new SqliteConnection($"Data Source={paths.ShieldDatabasePath}"))
             {
@@ -741,7 +1256,8 @@ public sealed class InfrastructureTests
                 library,
                 shield,
                 new ModShieldResults(paths),
-                new FakeRunningGameDetector(isRunning: true));
+                new FakeRunningGameDetector(isRunning: true),
+                new GameOperationState());
 
             var exception = await Assert.ThrowsAsync<InvalidOperationException>(
                 () => safeScan.ScanAsync(game, [mod]));
@@ -749,6 +1265,67 @@ public sealed class InfrastructureTests
             Assert.Contains("Zamknij uruchomioną grę", exception.Message);
             Assert.Equal(0, shield.ScanCalls);
             Assert.Equal("AKTYWNY", Assert.Single(await repository.GetByGameAsync(game.Id)).Status);
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task SafeScan_BlocksWhenGameOperationGateIsBusyBeforeAnyScanStateIsCreated()
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            var paths = new AppDataPaths(root);
+            var game = new Game { Name = "Fixture", InstallPath = root };
+            var operations = new GameOperationState();
+            using var busyOperation = operations.BeginOperation(game.Id);
+            var shield = new FakeRelayShield();
+            var safeScan = new SafeScanService(
+                paths,
+                new SqliteModRepository(paths),
+                new ModLibraryService(paths),
+                shield,
+                gameOperations: operations);
+
+            var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+                () => safeScan.ScanAsync(game, []));
+
+            Assert.Contains("Inna operacja", exception.Message);
+            Assert.Equal(0, shield.ScanCalls);
+            Assert.False(File.Exists(paths.ShieldDatabasePath));
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task SafeScan_FailsClosedWhenGameOperationGateIsUnavailable()
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            var paths = new AppDataPaths(root);
+            var game = new Game { Name = "Fixture", InstallPath = root };
+            var shield = new FakeRelayShield();
+            var safeScan = new SafeScanService(
+                paths,
+                new SqliteModRepository(paths),
+                new ModLibraryService(paths),
+                shield);
+
+            var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+                () => safeScan.ScanAsync(game, []));
+
+            Assert.Contains("bramki operacji", exception.Message);
+            Assert.Equal(0, shield.ScanCalls);
+            Assert.False(File.Exists(paths.ShieldDatabasePath));
         }
         finally
         {
@@ -778,7 +1355,8 @@ public sealed class InfrastructureTests
                 library,
                 shield,
                 new ModShieldResults(paths),
-                new FakeRunningGameDetector(new IOException("Process state unavailable")));
+                new FakeRunningGameDetector(new IOException("Process state unavailable")),
+                new GameOperationState());
 
             await Assert.ThrowsAsync<IOException>(() => safeScan.ScanAsync(game, [mod]));
 
@@ -833,7 +1411,8 @@ public sealed class InfrastructureTests
                 actualHashes: true,
                 afterScan: _ => cancellation.Cancel());
             var library = new ModLibraryService(paths, new ModWarehouseService(paths), shield);
-            var safeScan = new SafeScanService(paths, repository, library, shield);
+            var safeScan = new SafeScanService(
+                paths, repository, library, shield, gameOperations: new GameOperationState());
 
             await Assert.ThrowsAnyAsync<OperationCanceledException>(
                 () => safeScan.ScanAsync(game, [mod], cancellation.Token));
@@ -876,7 +1455,8 @@ public sealed class InfrastructureTests
                 paths,
                 new SqliteModRepository(paths),
                 library,
-                shield);
+                shield,
+                gameOperations: new GameOperationState());
             await safeScan.RecoverInterruptedSessionsAsync();
             await using (var connection = new SqliteConnection(
                 $"Data Source={paths.ShieldDatabasePath};Mode=ReadWriteCreate"))
@@ -905,6 +1485,68 @@ public sealed class InfrastructureTests
             stateQuery.CommandText = "SELECT State FROM SafeScanSessions WHERE Id = $id;";
             stateQuery.Parameters.AddWithValue("$id", sessionId.ToString("D"));
             Assert.Equal("STARTED", await stateQuery.ExecuteScalarAsync());
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SafeScanRecovery_DoesNotMutateSessionWithoutExclusiveOperationGate(bool gateUnavailable)
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            var paths = new AppDataPaths(root);
+            await new SqliteDatabaseInitializer(paths).InitializeAsync();
+            var gameId = Guid.NewGuid();
+            var sessionId = Guid.NewGuid();
+            var operations = new GameOperationState();
+            using var busyOperation = gateUnavailable ? null : operations.BeginOperation(gameId);
+            var safeScan = new SafeScanService(
+                paths,
+                new SqliteModRepository(paths),
+                new ModLibraryService(paths),
+                new FakeRelayShield(),
+                gameOperations: gateUnavailable ? null : operations);
+            await safeScan.RecoverInterruptedSessionsAsync();
+            await using (var connection = new SqliteConnection(
+                $"Data Source={paths.ShieldDatabasePath};Mode=ReadWriteCreate"))
+            {
+                await connection.OpenAsync();
+                await using var command = connection.CreateCommand();
+                command.CommandText = """
+                    INSERT INTO SafeScanSessions
+                        (Id, GameId, GameInstallPath, ActiveModIdsJson, CleanModIdsJson,
+                         BlockedModIdsJson, State, UpdatedAt)
+                    VALUES ($id, $game, $path, '[]', '[]', '[]', 'SCAN_COMPLETE', $time);
+                    """;
+                command.Parameters.AddWithValue("$id", sessionId.ToString("D"));
+                command.Parameters.AddWithValue("$game", gameId.ToString("D"));
+                command.Parameters.AddWithValue("$path", root);
+                command.Parameters.AddWithValue("$time", DateTimeOffset.UtcNow.ToString("O"));
+                await command.ExecuteNonQueryAsync();
+            }
+
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(
+                () => safeScan.RecoverInterruptedSessionsAsync());
+
+            Assert.Contains(
+                gateUnavailable ? "bramka operacji jest niedostępna" : "inna operacja jest w toku",
+                error.Message,
+                StringComparison.OrdinalIgnoreCase);
+            Assert.True(await safeScan.HasPendingRecoveryAsync(gameId));
+            await using var verify = new SqliteConnection(
+                $"Data Source={paths.ShieldDatabasePath};Mode=ReadOnly");
+            await verify.OpenAsync();
+            await using var stateQuery = verify.CreateCommand();
+            stateQuery.CommandText = "SELECT State FROM SafeScanSessions WHERE Id = $id;";
+            stateQuery.Parameters.AddWithValue("$id", sessionId.ToString("D"));
+            Assert.Equal("SCAN_COMPLETE", await stateQuery.ExecuteScalarAsync());
         }
         finally
         {
@@ -944,6 +1586,134 @@ public sealed class InfrastructureTests
             var results = new ModShieldResults(paths);
             await results.RecordAsync(mod, imported.ArchiveScan, imported.ExtractedScan);
             Assert.Equal(100, (await results.GetSummaryAsync(game.Id, [mod])).Percent);
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ConcurrentDuplicateImportsReuseThePersistedModIdentity()
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            var paths = new AppDataPaths(root);
+            await new SqliteDatabaseInitializer(paths).InitializeAsync();
+            var firstArchive = Path.Combine(root, "first.zip");
+            using (var zip = ZipFile.Open(firstArchive, ZipArchiveMode.Create))
+            {
+                await using var stream = zip.CreateEntry("content.pak").Open();
+                await stream.WriteAsync("same archive bytes"u8.ToArray());
+            }
+            var secondArchive = Path.Combine(root, "second.zip");
+            File.Copy(firstArchive, secondArchive);
+
+            var game = new Game { Name = "Fixture", InstallPath = root };
+            await new SqliteGameRepository(paths).UpsertAsync(game);
+            var repository = new SqliteModRepository(paths);
+            var shield = new FakeRelayShield(actualHashes: true);
+            var service = new ModLibraryService(
+                paths,
+                new ModWarehouseService(paths),
+                shield,
+                modRepository: repository);
+
+            var results = await Task.WhenAll(
+                service.ImportAsync(game.Id, game.Name, root, firstArchive),
+                service.ImportAsync(game.Id, game.Name, root, secondArchive));
+
+            Assert.Single(results, result => !result.IsAlreadyInLibrary);
+            Assert.Single(results, result => result.IsAlreadyInLibrary);
+            Assert.Single(results.Select(result => result.ModId).Distinct());
+            var stored = Assert.Single(await repository.GetByGameAsync(game.Id));
+            await repository.UpsertAsync(stored with { Status = "WYŁĄCZONY" });
+
+            var repeated = await service.ImportAsync(
+                game.Id, game.Name, root, secondArchive);
+
+            Assert.True(repeated.IsAlreadyInLibrary);
+            Assert.Equal(stored.Id, repeated.ModId);
+            Assert.Equal("WYŁĄCZONY", repeated.ExistingMod?.Status);
+            Assert.Equal("WYŁĄCZONY", Assert.Single(await repository.GetByGameAsync(game.Id)).Status);
+            Assert.Equal(2, shield.ScanCalls);
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task UpdatePreparationPinsArchiveAndVerifiesScannedBytes()
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            var paths = new AppDataPaths(root);
+            await new SqliteDatabaseInitializer(paths).InitializeAsync();
+            var archive = Path.Combine(root, "update.zip");
+            using (var zip = ZipFile.Open(archive, ZipArchiveMode.Create))
+            {
+                await using var stream = zip.CreateEntry("content.pak").Open();
+                await stream.WriteAsync("safe fixture"u8.ToArray());
+            }
+            var attempted = false;
+            var shield = new FakeRelayShield(actualHashes: true, afterScan: path =>
+            {
+                if (!path.Equals(archive, StringComparison.OrdinalIgnoreCase))
+                    return;
+                attempted = true;
+                Assert.Throws<IOException>(() => File.WriteAllText(path, "changed"));
+            });
+            var game = new Game { Name = "Fixture", InstallPath = root };
+            var mod = new Mod { GameId = game.Id, Name = "Fixture" };
+            var service = new ModLibraryService(paths, new ModWarehouseService(paths), shield);
+
+            var prepared = await service.PrepareUpdateArchiveAsync(game, mod, archive);
+
+            Assert.True(attempted);
+            Assert.Equal(
+                prepared.ArchiveScan!.Sha256,
+                Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(prepared.ArchivePath))),
+                ignoreCase: true);
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task UpdatePreparationRejectsArchiveHashDifferentFromShieldScan()
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            var paths = new AppDataPaths(root);
+            await new SqliteDatabaseInitializer(paths).InitializeAsync();
+            var archive = Path.Combine(root, "update.zip");
+            using (var zip = ZipFile.Open(archive, ZipArchiveMode.Create))
+            {
+                await using var stream = zip.CreateEntry("content.pak").Open();
+                await stream.WriteAsync("safe fixture"u8.ToArray());
+            }
+            var game = new Game { Name = "Fixture", InstallPath = root };
+            var mod = new Mod { GameId = game.Id, Name = "Fixture" };
+            var service = new ModLibraryService(
+                paths,
+                new ModWarehouseService(paths),
+                new FakeRelayShield(actualHashes: false));
+
+            var error = await Assert.ThrowsAsync<IOException>(
+                () => service.PrepareUpdateArchiveAsync(game, mod, archive));
+
+            Assert.Contains("SHIELD", error.Message);
+            Assert.Empty(Directory.EnumerateFiles(paths.ModsDirectory, "*", SearchOption.AllDirectories));
         }
         finally
         {
@@ -1015,7 +1785,8 @@ public sealed class InfrastructureTests
 
             var shield = new FakeRelayShield("THREAT_FOUND", detectedThreat: "EICAR-Test-File");
             var library = new ModLibraryService(paths, new ModWarehouseService(paths), shield);
-            var safeScan = new SafeScanService(paths, repository, library, shield);
+            var safeScan = new SafeScanService(
+                paths, repository, library, shield, gameOperations: new GameOperationState());
             var result = await safeScan.ScanAsync(game, [mod]);
 
             Assert.Equal(1, result.ActiveBeforeScan);
@@ -1135,18 +1906,19 @@ public sealed class InfrastructureTests
     }
 
     [Fact]
-    public async Task RelayShield_DownloadTest04ArchiveIsThreat()
+    public async Task RelayShield_FullScanDetectsKnownEicarArchive()
     {
-        var target = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-            "Downloads",
-            "RELAY_SHIELD_Test_04.zip");
-        if (!File.Exists(target))
-            return;
-
         var root = CreateTemporaryDirectory();
         try
         {
+            var target = Path.Combine(root, "RELAY_SHIELD_Test_04.zip");
+            using (var archive = ZipFile.Open(target, ZipArchiveMode.Create))
+            {
+                await using var entry = archive.CreateEntry("eicar.com").Open();
+                await entry.WriteAsync(
+                    "X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"u8.ToArray());
+            }
+
             var paths = new AppDataPaths(root);
             await new SqliteDatabaseInitializer(paths).InitializeAsync();
             var result = await new RelayShieldService(paths).ScanAsync(target);
@@ -1362,12 +2134,43 @@ public sealed class InfrastructureTests
         {
             var paths = new AppDataPaths(root);
             IAppSettingsStore store = new JsonAppSettingsStore(paths);
-            var expected = new AppSettings { Theme = "Dark", Language = "en-US" };
+            var expected = new AppSettings
+            {
+                Theme = "Orange / Black",
+                Language = "en-US",
+                DynamicPushEnabled = false,
+                DynamicHaloEnabled = false,
+                SoftShadowEnabled = false,
+                AnimationsEnabled = false
+            };
 
             await store.SaveAsync(expected);
             var actual = await store.LoadAsync();
 
             Assert.Equal(expected, actual);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task SettingsStore_RejectsUnsupportedPersistedValues()
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            var paths = new AppDataPaths(root);
+            paths.EnsureDirectories();
+            await File.WriteAllTextAsync(paths.SettingsPath,
+                """{"Theme":"Orange / Black","Language":"xx-XX"}""");
+            IAppSettingsStore store = new JsonAppSettingsStore(paths);
+
+            var error = await Assert.ThrowsAsync<InvalidDataException>(
+                () => store.LoadAsync());
+
+            Assert.Contains("language", error.Message, StringComparison.OrdinalIgnoreCase);
         }
         finally
         {
@@ -1393,6 +2196,88 @@ public sealed class InfrastructureTests
 
                 Assert.Equal(3L, (long)(await command.ExecuteScalarAsync())!);
             }
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task DatabaseInitializer_RerunsPartialMigrationIdempotentlyAndPreservesRows()
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            var paths = new AppDataPaths(root);
+            paths.EnsureDirectories();
+            await using (var connection = new SqliteConnection(
+                new SqliteConnectionStringBuilder { DataSource = paths.DatabasePath }.ToString()))
+            {
+                await connection.OpenAsync();
+                await using var command = connection.CreateCommand();
+                command.CommandText = """
+                    PRAGMA user_version = 0;
+                    CREATE TABLE Games (
+                        Id TEXT NOT NULL PRIMARY KEY,
+                        Name TEXT NOT NULL,
+                        InstallPath TEXT NOT NULL,
+                        ProfileId TEXT NULL,
+                        AddedAt TEXT NOT NULL
+                    );
+                    INSERT INTO Games (Id, Name, InstallPath, ProfileId, AddedAt)
+                    VALUES ('00000000-0000-0000-0000-000000000021', 'Partial migration game', 'C:\Games\Partial', NULL, '2025-01-01T00:00:00.0000000+00:00');
+                    CREATE TABLE Bags (
+                        Id TEXT NOT NULL PRIMARY KEY,
+                        GameId TEXT NOT NULL,
+                        Name TEXT NOT NULL,
+                        IsActive INTEGER NOT NULL DEFAULT 0,
+                        CreatedAt TEXT NOT NULL,
+                        ModifiedAt TEXT NOT NULL
+                    );
+                    INSERT INTO Bags (Id, GameId, Name, IsActive, CreatedAt, ModifiedAt)
+                    VALUES ('00000000-0000-0000-0000-000000000022', '00000000-0000-0000-0000-000000000021', 'Partial BAG', 1, '2025-01-01T00:00:00.0000000+00:00', '2025-01-01T00:00:00.0000000+00:00');
+                    """;
+                await command.ExecuteNonQueryAsync();
+            }
+
+            await new SqliteDatabaseInitializer(paths).InitializeAsync();
+            var games = await new SqliteGameRepository(paths).GetAllAsync();
+            var game = Assert.Single(games);
+            Assert.Equal("Partial migration game", game.Name);
+            Assert.Equal("C:\\Games\\Partial", game.InstallPath);
+
+            await using (var connection = new SqliteConnection(
+                new SqliteConnectionStringBuilder { DataSource = paths.DatabasePath }.ToString()))
+            {
+                await connection.OpenAsync();
+                await using var command = connection.CreateCommand();
+                command.CommandText = "PRAGMA user_version;";
+                Assert.Equal(1, Convert.ToInt32(await command.ExecuteScalarAsync()));
+            }
+
+            await new SqliteDatabaseInitializer(paths).InitializeAsync();
+            var gamesAfterSecondStart = await new SqliteGameRepository(paths).GetAllAsync();
+            Assert.Single(gamesAfterSecondStart);
+            Assert.Equal(game.Id, Assert.Single(gamesAfterSecondStart).Id);
+
+            await using (var connection = new SqliteConnection(
+                new SqliteConnectionStringBuilder { DataSource = paths.DatabasePath }.ToString()))
+            {
+                await connection.OpenAsync();
+                await using var bagCommand = connection.CreateCommand();
+                bagCommand.CommandText = "SELECT COUNT(*) FROM Bags;";
+                Assert.Equal(1, Convert.ToInt32(await bagCommand.ExecuteScalarAsync()));
+                await using var versionCommand = connection.CreateCommand();
+                versionCommand.CommandText = "PRAGMA user_version;";
+                Assert.Equal(1, Convert.ToInt32(await versionCommand.ExecuteScalarAsync()));
+            }
+
+            var databaseBackups = Directory.Exists(Path.Combine(paths.BackupsDirectory, "Database"))
+                ? Directory.GetFiles(Path.Combine(paths.BackupsDirectory, "Database"), "relay-pre-migration-*.db")
+                : [];
+            Assert.NotEmpty(databaseBackups);
         }
         finally
         {
@@ -1758,6 +2643,305 @@ public sealed class InfrastructureTests
     }
 
     [Fact]
+    public async Task VerifyDeploymentState_DetectsHardlinkReplacedByIndependentCopyWithoutRepairing()
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            var paths = new AppDataPaths(root);
+            await new SqliteDatabaseInitializer(paths).InitializeAsync();
+            var gameDirectory = Directory.CreateDirectory(Path.Combine(root, "Hardlink Game")).FullName;
+            var gameId = Guid.NewGuid();
+            var game = new Game { Id = gameId, Name = "Hardlink Game", InstallPath = gameDirectory };
+            var archivePath = Path.Combine(root, "Hardlink Verification.zip");
+            using (var archive = ZipFile.Open(archivePath, ZipArchiveMode.Create))
+            {
+                var entry = archive.CreateEntry("HardlinkVerification/fixture.pak");
+                await using var stream = entry.Open();
+                await stream.WriteAsync("HARDLINK_CONTENT"u8.ToArray());
+            }
+
+            var library = new ModLibraryService(
+                paths,
+                relayShield: new FakeRelayShield(),
+                gameBackups: new GameBackupService(paths));
+            var imported = await library.ImportAsync(gameId, game.Name, gameDirectory, archivePath);
+            var mod = new Mod
+            {
+                Id = imported.ModId,
+                GameId = gameId,
+                Name = imported.Name,
+                ArchivePath = imported.ArchivePath,
+                ArchiveSize = imported.ArchiveSize,
+                Format = imported.Format,
+                ModType = imported.ModType,
+                Status = "AKTYWNY"
+            };
+            var deployed = await library.InstallAsync(mod, gameDirectory);
+            var entryRecord = Assert.Single(deployed.DeploymentFiles);
+            if (!entryRecord.Method.Equals("HARDLINK", StringComparison.OrdinalIgnoreCase))
+                return;
+
+            File.Delete(entryRecord.DestinationPath);
+            File.Copy(entryRecord.SourcePath, entryRecord.DestinationPath);
+            var before = await File.ReadAllBytesAsync(entryRecord.DestinationPath);
+            var issues = await library.VerifyDeploymentStateAsync(game, [mod with
+            {
+                CopiedFilesJson = JsonSerializer.Serialize(deployed.CopiedFiles),
+                BackupFilesJson = JsonSerializer.Serialize(deployed.BackupFiles),
+                DeploymentFilesJson = JsonSerializer.Serialize(deployed.DeploymentFiles)
+            }]);
+
+            Assert.Contains(issues.Issues, issue => issue.Code == "HardlinkInvalid");
+            Assert.Equal(before, await File.ReadAllBytesAsync(entryRecord.DestinationPath));
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ModLibrary_ReinstallsDeletedDeploymentFromPermanentStorage()
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            var paths = new AppDataPaths(root);
+            await new SqliteDatabaseInitializer(paths).InitializeAsync();
+            var gameDirectory = Directory.CreateDirectory(Path.Combine(root, "Recovery Game")).FullName;
+            var games = new SqliteGameRepository(paths);
+            var game = new Game { Name = "Recovery Game", InstallPath = gameDirectory };
+            await games.UpsertAsync(game);
+            var source = Path.Combine(root, "RecoverableMod.zip");
+            using (var archive = ZipFile.Open(source, ZipArchiveMode.Create))
+            {
+                var entry = archive.CreateEntry("RecoverableMod/RecoverableMod.pak");
+                await using var stream = entry.Open();
+                await stream.WriteAsync("RECOVERABLE_MOD"u8.ToArray());
+            }
+
+            var library = new ModLibraryService(
+                paths,
+                relayShield: new FakeRelayShield(),
+                gameBackups: new GameBackupService(paths));
+            var imported = await library.ImportAsync(game.Id, game.Name, gameDirectory, source);
+            var mod = new Mod
+            {
+                Id = imported.ModId,
+                GameId = game.Id,
+                Name = imported.Name,
+                ArchivePath = imported.ArchivePath,
+                ArchiveSize = imported.ArchiveSize,
+                Format = imported.Format,
+                ModType = imported.ModType,
+                Status = imported.Status
+            };
+            var installed = await library.InstallAsync(mod, gameDirectory);
+            Assert.Equal("AKTYWNY", installed.Status);
+            var destination = Assert.Single(installed.CopiedFiles);
+            var originalHash = Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(destination)))
+                .ToLowerInvariant();
+            File.Delete(destination);
+
+            var reinstalled = await library.InstallAsync(mod with
+            {
+                Status = "AKTYWNY",
+                CopiedFilesJson = JsonSerializer.Serialize(installed.CopiedFiles),
+                BackupFilesJson = JsonSerializer.Serialize(installed.BackupFiles),
+                DeploymentFilesJson = JsonSerializer.Serialize(installed.DeploymentFiles)
+            }, gameDirectory);
+
+            Assert.Equal("AKTYWNY", reinstalled.Status);
+            Assert.Equal(originalHash, Convert.ToHexString(
+                SHA256.HashData(await File.ReadAllBytesAsync(destination))).ToLowerInvariant());
+            Assert.Empty((await library.VerifyDeploymentStateAsync(game, [mod with
+            {
+                Status = "AKTYWNY",
+                CopiedFilesJson = JsonSerializer.Serialize(reinstalled.CopiedFiles),
+                BackupFilesJson = JsonSerializer.Serialize(reinstalled.BackupFiles),
+                DeploymentFilesJson = JsonSerializer.Serialize(reinstalled.DeploymentFiles)
+            }])).Issues);
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ModLibrary_DisablingOneOfTwoOwnersPreservesTheirSharedDeployment()
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            var paths = new AppDataPaths(root);
+            await new SqliteDatabaseInitializer(paths).InitializeAsync();
+            var gameDirectory = Directory.CreateDirectory(Path.Combine(root, "Shared Game")).FullName;
+            var games = new SqliteGameRepository(paths);
+            var mods = new SqliteModRepository(paths);
+            var game = new Game { Name = "Shared Game", InstallPath = gameDirectory };
+            await games.UpsertAsync(game);
+            var library = new ModLibraryService(
+                paths,
+                new ModWarehouseService(paths),
+                new FakeRelayShield(),
+                new GameBackupService(paths),
+                gameRepository: games,
+                modRepository: mods);
+
+            async Task<Mod> ImportSharedModAsync(string name)
+            {
+                var source = Path.Combine(root, name + ".zip");
+                using (var archive = ZipFile.Open(source, ZipArchiveMode.Create))
+                {
+                    var entry = archive.CreateEntry("Shared/Shared.pak");
+                    await using var stream = entry.Open();
+                    await stream.WriteAsync("SHARED_MOD_BYTES"u8.ToArray());
+                }
+
+                var imported = await library.ImportAsync(game.Id, game.Name, gameDirectory, source);
+                var record = new Mod
+                {
+                    Id = imported.ModId,
+                    GameId = game.Id,
+                    Name = imported.Name,
+                    ArchivePath = imported.ArchivePath,
+                    ArchiveSize = imported.ArchiveSize,
+                    Format = imported.Format,
+                    ModType = imported.ModType,
+                    Status = imported.Status
+                };
+                await mods.UpsertAsync(record);
+                return record;
+            }
+
+            var first = await ImportSharedModAsync("First");
+            var second = await ImportSharedModAsync("Second");
+            var firstInstall = await library.InstallAsync(first, gameDirectory);
+            first = first with
+            {
+                Status = "AKTYWNY",
+                CopiedFilesJson = JsonSerializer.Serialize(firstInstall.CopiedFiles),
+                BackupFilesJson = JsonSerializer.Serialize(firstInstall.BackupFiles),
+                DeploymentFilesJson = JsonSerializer.Serialize(firstInstall.DeploymentFiles)
+            };
+            await mods.UpsertAsync(first);
+            var secondInstall = await library.InstallAsync(second, gameDirectory);
+            second = second with
+            {
+                Status = "AKTYWNY",
+                CopiedFilesJson = JsonSerializer.Serialize(secondInstall.CopiedFiles),
+                BackupFilesJson = JsonSerializer.Serialize(secondInstall.BackupFiles),
+                DeploymentFilesJson = JsonSerializer.Serialize(secondInstall.DeploymentFiles)
+            };
+            await mods.UpsertAsync(second);
+            Assert.Equal("AKTYWNY", firstInstall.Status);
+            Assert.Equal("AKTYWNY", secondInstall.Status);
+
+            var sharedDestination = Assert.Single(firstInstall.CopiedFiles);
+            Assert.Equal(sharedDestination, Assert.Single(secondInstall.CopiedFiles));
+            var sharedHash = Convert.ToHexString(SHA256.HashData(
+                await File.ReadAllBytesAsync(sharedDestination))).ToLowerInvariant();
+            var disabledFirst = await library.DisableAsync(first);
+
+            Assert.Equal("WYŁĄCZONY", disabledFirst.Status);
+            Assert.Equal(sharedHash, Convert.ToHexString(SHA256.HashData(
+                await File.ReadAllBytesAsync(sharedDestination))).ToLowerInvariant());
+            await using (var connection = new SqliteConnection($"Data Source={paths.DatabasePath}"))
+            {
+                await connection.OpenAsync();
+                await using var command = connection.CreateCommand();
+                command.CommandText = "SELECT Method FROM DeploymentRegistry WHERE ModId = $modId;";
+                command.Parameters.AddWithValue("$modId", second.Id.ToString("D"));
+                Assert.Equal("SHARED", await command.ExecuteScalarAsync());
+            }
+
+            var disabledSecond = await library.DisableAsync(second);
+            Assert.Equal("WYŁĄCZONY", disabledSecond.Status);
+            Assert.False(File.Exists(sharedDestination));
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ModLibrary_InstallCommitsModRecordAndJournalBeforeReturning()
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            var paths = new AppDataPaths(root);
+            await new SqliteDatabaseInitializer(paths).InitializeAsync();
+            var gameDirectory = Directory.CreateDirectory(Path.Combine(root, "Atomic Install Game")).FullName;
+            var game = new Game { Name = "Atomic Install Game", InstallPath = gameDirectory };
+            var games = new SqliteGameRepository(paths);
+            var mods = new SqliteModRepository(paths);
+            await games.UpsertAsync(game);
+            var library = new ModLibraryService(
+                paths,
+                relayShield: new FakeRelayShield(),
+                gameBackups: new GameBackupService(paths),
+                gameRepository: games,
+                modRepository: mods);
+
+            var source = Path.Combine(root, "AtomicInstallMod.zip");
+            using (var archive = ZipFile.Open(source, ZipArchiveMode.Create))
+            {
+                var entry = archive.CreateEntry("AtomicInstallMod/AtomicInstallMod.pak");
+                await using var stream = entry.Open();
+                await stream.WriteAsync("ATOMIC_INSTALL_BYTES"u8.ToArray());
+            }
+
+            var imported = await library.ImportAsync(game.Id, game.Name, gameDirectory, source);
+            var mod = new Mod
+            {
+                Id = imported.ModId,
+                GameId = game.Id,
+                Name = imported.Name,
+                ArchivePath = imported.ArchivePath,
+                ArchiveSize = imported.ArchiveSize,
+                Format = imported.Format,
+                ModType = imported.ModType,
+                Status = "WYŁĄCZONY"
+            };
+            await mods.UpsertAsync(mod);
+
+            var result = await library.InstallAsync(mod, gameDirectory);
+            var persisted = Assert.Single(await mods.GetByGameAsync(game.Id));
+
+            Assert.Equal("AKTYWNY", result.Status);
+            Assert.Equal("AKTYWNY", persisted.Status);
+            Assert.Equal(JsonSerializer.Serialize(result.DeploymentFiles), persisted.DeploymentFilesJson);
+            await using (var connection = new SqliteConnection($"Data Source={paths.DatabasePath}"))
+            {
+                await connection.OpenAsync();
+                await using var command = connection.CreateCommand();
+                command.CommandText = "SELECT State FROM InstallTransactions WHERE ModId = $modId;";
+                command.Parameters.AddWithValue("$modId", mod.Id.ToString("D"));
+                Assert.Equal("COMPLETED", await command.ExecuteScalarAsync());
+            }
+
+            var restartedLibrary = new ModLibraryService(
+                paths,
+                gameRepository: games,
+                modRepository: mods);
+            Assert.Empty(await restartedLibrary.RecoverInterruptedInstallsAsync());
+            Assert.Empty((await restartedLibrary.VerifyDeploymentStateAsync(game, [persisted])).Issues);
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task ModLibrary_DisablingUnchangedDeploymentPreservesOriginalGameFile()
     {
         var root = CreateTemporaryDirectory();
@@ -1904,6 +3088,124 @@ public sealed class InfrastructureTests
     }
 
     [Fact]
+    public async Task ModLibrary_DisableCanRetryWhenRegistryWriteFailsAfterRestore()
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            var paths = new AppDataPaths(root);
+            await new SqliteDatabaseInitializer(paths).InitializeAsync();
+            var gameId = Guid.NewGuid();
+            var modId = Guid.NewGuid();
+            var gameDirectory = Path.Combine(root, "FixtureGame");
+            var destination = Path.Combine(gameDirectory, "Content", "fixture.dat");
+            var source = Path.Combine(root, "warehouse", "fixture.dat");
+            Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+            Directory.CreateDirectory(Path.GetDirectoryName(source)!);
+            const string original = "ORIGINAL_GAME_CONTENT";
+            const string deployed = "DEPLOYED_MOD_CONTENT";
+            await File.WriteAllTextAsync(destination, original);
+            await File.WriteAllTextAsync(source, deployed);
+
+            var game = new Game { Id = gameId, Name = "FixtureGame", InstallPath = gameDirectory };
+            var backups = new GameBackupService(paths);
+            var backupPath = await backups.BackupOriginalFileAsync(game, destination);
+            await File.WriteAllTextAsync(destination, deployed);
+
+            var deployment = new ModDeploymentFile
+            {
+                GameId = gameId,
+                ModId = modId,
+                FileName = Path.GetFileName(destination),
+                SourcePath = source,
+                DestinationPath = destination,
+                Method = "COPY",
+                Sha256 = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(deployed)))
+                    .ToLowerInvariant(),
+                Size = Encoding.UTF8.GetByteCount(deployed)
+            };
+            var mod = new Mod
+            {
+                Id = modId,
+                GameId = gameId,
+                Name = "Fixture Mod",
+                ArchivePath = Path.Combine(root, "fixture.zip"),
+                Status = "AKTYWNY",
+                DeploymentFilesJson = JsonSerializer.Serialize(new[] { deployment })
+            };
+            await File.WriteAllTextAsync(mod.ArchivePath, "synthetic archive");
+
+            await using (var connection = new SqliteConnection(
+                             $"Data Source={paths.DatabasePath};Mode=ReadWriteCreate"))
+            {
+                await connection.OpenAsync();
+                await using var command = connection.CreateCommand();
+                command.CommandText = """
+                    CREATE TABLE IF NOT EXISTS DeploymentRegistry (
+                        GameId TEXT NOT NULL,
+                        ModId TEXT NOT NULL,
+                        FileName TEXT NOT NULL,
+                        SourcePath TEXT NOT NULL,
+                        DestinationPath TEXT NOT NULL,
+                        Method TEXT NOT NULL,
+                        Sha256 TEXT NOT NULL,
+                        Size INTEGER NOT NULL,
+                        DeployedAt TEXT NOT NULL,
+                        PRIMARY KEY (ModId, DestinationPath)
+                    );
+                    INSERT INTO DeploymentRegistry
+                        (GameId, ModId, FileName, SourcePath, DestinationPath, Method, Sha256, Size, DeployedAt)
+                    VALUES
+                        ($gameId, $modId, $fileName, $sourcePath, $destinationPath, 'COPY', $sha256, $size, $deployedAt);
+                    CREATE TRIGGER FailDeploymentRegistryDelete
+                    BEFORE DELETE ON DeploymentRegistry
+                    BEGIN
+                        SELECT RAISE(FAIL, 'synthetic registry write failure');
+                    END;
+                    """;
+                command.Parameters.AddWithValue("$gameId", gameId.ToString("D"));
+                command.Parameters.AddWithValue("$modId", modId.ToString("D"));
+                command.Parameters.AddWithValue("$fileName", deployment.FileName);
+                command.Parameters.AddWithValue("$sourcePath", source);
+                command.Parameters.AddWithValue("$destinationPath", destination);
+                command.Parameters.AddWithValue("$sha256", deployment.Sha256);
+                command.Parameters.AddWithValue("$size", deployment.Size);
+                command.Parameters.AddWithValue("$deployedAt", DateTimeOffset.UtcNow.ToString("O"));
+                await command.ExecuteNonQueryAsync();
+            }
+
+            var library = new ModLibraryService(paths, gameBackups: backups);
+
+            await Assert.ThrowsAsync<SqliteException>(() => library.DisableAsync(mod));
+            Assert.Equal(original, await File.ReadAllTextAsync(destination));
+            Assert.True(File.Exists(backupPath));
+            Assert.NotNull(await backups.GetVerifiedOriginalBackupAsync(gameId, destination));
+            Assert.Equal(1, await CountDeploymentRowsAsync(paths.DatabasePath, modId));
+
+            await using (var connection = new SqliteConnection(
+                             $"Data Source={paths.DatabasePath};Mode=ReadWriteCreate"))
+            {
+                await connection.OpenAsync();
+                await using var command = connection.CreateCommand();
+                command.CommandText = "DROP TRIGGER FailDeploymentRegistryDelete;";
+                await command.ExecuteNonQueryAsync();
+            }
+
+            var retry = await library.DisableAsync(mod);
+
+            Assert.Equal("WYŁĄCZONY", retry.Status);
+            Assert.Equal(original, await File.ReadAllTextAsync(destination));
+            Assert.True(File.Exists(backupPath));
+            Assert.Equal(0, await CountDeploymentRowsAsync(paths.DatabasePath, modId));
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public void DefaultAppDataPaths_UseRelayTestsTempRoot()
     {
         var paths = new AppDataPaths();
@@ -2014,6 +3316,47 @@ public sealed class InfrastructureTests
     }
 
     [Fact]
+    public async Task GameBackup_RefusesToReuseOriginalsAfterInstallPathChanges()
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            var gameId = Guid.NewGuid();
+            var firstInstall = Path.Combine(root, "first-install");
+            var secondInstall = Path.Combine(root, "second-install");
+            var firstOriginal = Path.Combine(firstInstall, "bin", "game.dll");
+            var secondOriginal = Path.Combine(secondInstall, "bin", "game.dll");
+            Directory.CreateDirectory(Path.GetDirectoryName(firstOriginal)!);
+            Directory.CreateDirectory(Path.GetDirectoryName(secondOriginal)!);
+            await File.WriteAllTextAsync(firstOriginal, "first installation");
+            await File.WriteAllTextAsync(secondOriginal, "second installation");
+
+            var paths = new AppDataPaths(root);
+            var backups = new GameBackupService(paths);
+            var firstGame = new Game
+            {
+                Id = gameId,
+                Name = "Fixture Game",
+                InstallPath = firstInstall
+            };
+            var secondGame = firstGame with { InstallPath = secondInstall };
+            var backupPath = await backups.BackupOriginalFileAsync(firstGame, firstOriginal);
+
+            var issues = await backups.VerifyAsync(secondGame, []);
+            Assert.Contains(issues, issue => issue.Code == "BackupInstallPathChanged");
+            await Assert.ThrowsAsync<IOException>(() =>
+                backups.BackupOriginalFileAsync(secondGame, secondOriginal));
+
+            Assert.Equal("first installation", await File.ReadAllTextAsync(backupPath));
+            Assert.Equal("second installation", await File.ReadAllTextAsync(secondOriginal));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task BackgroundVerification_DetectsCorruptBackupAndSkipsRunningOrBusyGames()
     {
         var root = CreateTemporaryDirectory();
@@ -2040,11 +3383,24 @@ public sealed class InfrastructureTests
             File.SetLastWriteTimeUtc(backupPath, backupTimestamp);
             Assert.Equal(backupSize, new FileInfo(backupPath).Length);
             Assert.Equal(backupTimestamp, File.GetLastWriteTimeUtc(backupPath));
-            await mods.UpsertAsync(new Mod
+            var warehouse = new ModWarehouseService(paths);
+            var archiveSourcePath = Path.Combine(root, "active-fixture.zip");
+            await File.WriteAllTextAsync(archiveSourcePath, "mod content");
+            var activeMod = new Mod
             {
                 GameId = game.Id,
                 Name = "Active fixture",
                 Status = "AKTYWNY"
+            };
+            var storedArchivePath = await warehouse.StoreArchiveAsync(
+                game,
+                activeMod,
+                archiveSourcePath);
+            await File.WriteAllTextAsync(storedArchivePath, "bad content");
+            await mods.UpsertAsync(activeMod with
+            {
+                ArchivePath = storedArchivePath,
+                ArchiveSize = new FileInfo(storedArchivePath).Length
             });
 
             var operations = new GameOperationState();
@@ -2065,15 +3421,25 @@ public sealed class InfrastructureTests
                 safeScans,
                 new FakeRunningGameDetector(isRunning: false),
                 operations,
-                new FileOperationLogger(paths));
+                new FileOperationLogger(paths),
+                modWarehouse: warehouse);
 
             var issues = (await verifier.VerifyAsync()).Issues;
             Assert.Contains(issues, issue => issue.Code == "BackupHashMismatch");
             Assert.Contains(issues, issue => issue.Code == "ActiveModMissingFromRegistry");
             Assert.Contains(issues, issue => issue.Code == "ModIdentityAnalysisRequired");
+            Assert.Contains(issues, issue => issue.Code == "ModArchiveFileChanged");
             Assert.Equal(
                 "AKTYWNY",
                 Assert.Single(await mods.GetByGameAsync(game.Id)).Status);
+            await using (var connection = new SqliteConnection(
+                             $"Data Source={paths.DatabasePath};Mode=ReadWrite"))
+            {
+                await connection.OpenAsync();
+                await using var command = connection.CreateCommand();
+                command.CommandText = "SELECT COUNT(*) FROM ModConflictCheckResults;";
+                Assert.Equal(0L, Convert.ToInt64(await command.ExecuteScalarAsync()));
+            }
 
             File.Delete(backupPath);
             var missingBackupIssues = await backupService.VerifyAsync(game, [originalPath]);
@@ -2428,6 +3794,64 @@ public sealed class InfrastructureTests
     }
 
     [Fact]
+    public async Task ModLibrary_VerificationFailureBeforeCommitRollsBackInstalledFiles()
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            var gameDirectory = Path.Combine(root, "FixtureGame");
+            Directory.CreateDirectory(gameDirectory);
+            var paths = new AppDataPaths(root);
+            var archivePath = Path.Combine(root, "VerifiedInstallMod.zip");
+            using (var archive = ZipFile.Open(archivePath, ZipArchiveMode.Create))
+            {
+                var entry = archive.CreateEntry("VerifiedInstallMod/rollback-safe.pak");
+                await using var stream = entry.Open();
+                await stream.WriteAsync(Encoding.UTF8.GetBytes("MOD_CONTENT"));
+            }
+
+            var gameId = Guid.NewGuid();
+            var service = new ModLibraryService(
+                paths,
+                new ModWarehouseService(paths),
+                new FakeRelayShield(),
+                new GameBackupService(paths));
+            var imported = await service.ImportAsync(
+                gameId,
+                "FixtureGame",
+                gameDirectory,
+                archivePath);
+            var mod = new Mod
+            {
+                Id = imported.ModId,
+                GameId = gameId,
+                Name = imported.Name,
+                ArchivePath = imported.ArchivePath,
+                ArchiveSize = imported.ArchiveSize,
+                Format = imported.Format,
+                ModType = imported.ModType
+            };
+
+            var exception = await Assert.ThrowsAsync<ModInstallationException>(() =>
+                service.InstallAndVerifyAsync(
+                    mod,
+                    gameDirectory,
+                    _ => Task.FromException(new InvalidDataException("Post-install verification failed."))));
+
+            Assert.True(exception.RollbackCompleted);
+            Assert.Empty(Directory.EnumerateFiles(
+                gameDirectory,
+                "rollback-safe.pak",
+                SearchOption.AllDirectories));
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task ModLibrary_RecoversInterruptedInstallAndPreservesUnknownDestinationContents()
     {
         var root = CreateTemporaryDirectory();
@@ -2551,6 +3975,33 @@ public sealed class InfrastructureTests
     }
 
     [Fact]
+    public void RelayShield_DefenderPlatformSearchDoesNotTraverseTemporaryDirectories()
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            var versionDirectory = Directory.CreateDirectory(Path.Combine(root, "4.18.26100.4-0")).FullName;
+            var currentDirectory = Directory.CreateDirectory(Path.Combine(root, "CurrentVersion")).FullName;
+            var temporaryDirectory = Directory.CreateDirectory(Path.Combine(root, "Temp", "nested")).FullName;
+            var versionExecutable = Path.Combine(versionDirectory, "MpCmdRun.exe");
+            var currentExecutable = Path.Combine(currentDirectory, "MpCmdRun.exe");
+            File.WriteAllText(versionExecutable, "fixture");
+            File.WriteAllText(currentExecutable, "fixture");
+            File.WriteAllText(Path.Combine(temporaryDirectory, "MpCmdRun.exe"), "fixture");
+
+            var candidates = RelayShieldService.EnumerateDefenderPlatformCandidates(root).ToArray();
+
+            Assert.Equal(2, candidates.Length);
+            Assert.Contains(versionExecutable, candidates);
+            Assert.Contains(currentExecutable, candidates);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task RelayShield_StatusAndIsolatedScanResultAreRecorded()
     {
         var root = CreateTemporaryDirectory();
@@ -2583,6 +4034,41 @@ public sealed class InfrastructureTests
             var history = await service.GetHistoryAsync();
             Assert.Contains(history, item =>
                 item.Id == result.Id && item.GameId == gameId && item.ModId == modId);
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task RelayShield_RepeatedScansRecordEachModSeparately()
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            var paths = new AppDataPaths(root);
+            await new SqliteDatabaseInitializer(paths).InitializeAsync();
+            var service = new RelayShieldService(paths);
+            var status = await service.GetStatusAsync();
+            if (!status.IsAvailable)
+                return;
+
+            var target = Path.Combine(root, "repeat-scan.txt");
+            await File.WriteAllTextAsync(target, "Benign Relay Shield repeat scan fixture.");
+            var gameId = Guid.NewGuid();
+            var firstMod = Guid.NewGuid();
+            var secondMod = Guid.NewGuid();
+            var first = await service.ScanAsync(target, gameId: gameId, modId: firstMod);
+            var second = await service.ScanAsync(target, gameId: gameId, modId: secondMod);
+
+            Assert.NotEqual(first.Id, second.Id);
+            Assert.Equal(firstMod, first.ModId);
+            Assert.Equal(secondMod, second.ModId);
+            var history = await service.GetHistoryAsync();
+            Assert.Contains(history, item => item.Id == first.Id && item.ModId == firstMod);
+            Assert.Contains(history, item => item.Id == second.Id && item.ModId == secondMod);
         }
         finally
         {
@@ -2714,10 +4200,374 @@ public sealed class InfrastructureTests
             var second = await warehouse.StoreArchiveAsync(game, mod, source);
 
             Assert.Equal(first, second);
-            Assert.Single(Directory.EnumerateDirectories(paths.ModsDirectory));
+            Assert.Single(
+                Directory.EnumerateDirectories(paths.ModsDirectory),
+                path => !Path.GetFileName(path).Equals(
+                    ".relay-archive-recovery",
+                    StringComparison.OrdinalIgnoreCase));
             Assert.Single(Directory.EnumerateFiles(Path.GetDirectoryName(first)!,
                 "*.zip", SearchOption.TopDirectoryOnly));
             Assert.True(File.Exists(first));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ModWarehouse_RestoresMissingArchiveFromIndependentDeduplicatedCopyAfterRestart()
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            var paths = new AppDataPaths(root);
+            var warehouse = new ModWarehouseService(paths);
+            var game = new Game { Id = Guid.NewGuid(), Name = "Recovery Game", InstallPath = root };
+            var firstMod = new Mod { Id = Guid.NewGuid(), GameId = game.Id, Name = "First" };
+            var secondMod = new Mod { Id = Guid.NewGuid(), GameId = game.Id, Name = "Second" };
+            var source = Path.Combine(root, "shared.zip");
+            await File.WriteAllBytesAsync(source, "shared mod archive"u8.ToArray());
+
+            var firstArchive = await warehouse.StoreArchiveAsync(game, firstMod, source);
+            var secondArchive = await warehouse.StoreArchiveAsync(game, secondMod, source);
+            var recoveryFiles = Directory.EnumerateFiles(
+                paths.ModsDirectory,
+                "*.archive",
+                SearchOption.AllDirectories).ToArray();
+            var recoveryFile = Assert.Single(recoveryFiles);
+            var expectedHash = Convert.ToHexString(SHA256.HashData("shared mod archive"u8))
+                .ToLowerInvariant();
+            Assert.Equal(
+                expectedHash,
+                Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(recoveryFile))).ToLowerInvariant());
+            Assert.False(File.GetAttributes(firstArchive).HasFlag(FileAttributes.ReparsePoint));
+
+            await File.WriteAllBytesAsync(firstArchive, "damaged mod archive"u8.ToArray());
+            Assert.Equal(
+                expectedHash,
+                Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(recoveryFile))).ToLowerInvariant());
+            File.Delete(firstArchive);
+            await new ModWarehouseService(paths).RestoreArchiveAsync(game, firstMod with
+            {
+                ArchivePath = firstArchive
+            });
+
+            Assert.Equal("shared mod archive", await File.ReadAllTextAsync(firstArchive));
+            Assert.True(File.Exists(secondArchive));
+            Assert.Empty(await new ModWarehouseService(paths).VerifyArchivesAsync(
+                game,
+                [firstMod with { ArchivePath = firstArchive }, secondMod with { ArchivePath = secondArchive }]));
+
+            var firstDeletion = warehouse.StageDeleteMod(game, firstMod);
+            Assert.NotNull(firstDeletion);
+            warehouse.CommitStagedModDeletion(firstDeletion);
+            Assert.True(File.Exists(recoveryFile));
+            var secondDeletion = warehouse.StageDeleteMod(game, secondMod);
+            Assert.NotNull(secondDeletion);
+            warehouse.CommitStagedModDeletion(secondDeletion);
+            Assert.True(File.Exists(recoveryFile));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(".relay-archive-manifest.json")]
+    [InlineData(".relay-manifest.json")]
+    public async Task ModWarehouse_DeletionPreservesRecoveryCopiesWhenAnotherManifestIsMissing(string missingManifest)
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            var paths = new AppDataPaths(root);
+            var warehouse = new ModWarehouseService(paths);
+            var game = new Game { Name = "Recovery safety", InstallPath = root };
+            var selected = new Mod { GameId = game.Id, Name = "Selected" };
+            var retained = new Mod { GameId = game.Id, Name = "Retained" };
+            var selectedSource = Path.Combine(root, "selected.zip");
+            var retainedSource = Path.Combine(root, "retained.zip");
+            await File.WriteAllTextAsync(selectedSource, "selected");
+            await File.WriteAllTextAsync(retainedSource, "retained");
+            await warehouse.StoreArchiveAsync(game, selected, selectedSource);
+            var retainedArchive = await warehouse.StoreArchiveAsync(game, retained, retainedSource);
+            var retainedHash = Convert.ToHexString(SHA256.HashData("retained"u8)).ToLowerInvariant();
+            var retainedRecovery = Path.Combine(paths.ModsDirectory, ".relay-archive-recovery", retainedHash + ".archive");
+            File.Delete(Path.Combine(Path.GetDirectoryName(retainedArchive)!, missingManifest));
+
+            var staged = warehouse.StageDeleteMod(game, selected);
+            Assert.NotNull(staged);
+            warehouse.CommitStagedModDeletion(staged);
+
+            Assert.True(File.Exists(retainedArchive));
+            Assert.True(File.Exists(retainedRecovery));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ModWarehouse_RemovesOnlyVerifiedSupersededArchive()
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            var paths = new AppDataPaths(root);
+            var warehouse = new ModWarehouseService(paths);
+            var game = new Game { Id = Guid.NewGuid(), Name = "Update Game", InstallPath = root };
+            var mod = new Mod { Id = Guid.NewGuid(), GameId = game.Id, Name = "Update Mod" };
+            var oldSource = Path.Combine(root, "mod-old.zip");
+            var newSource = Path.Combine(root, "mod-new.zip");
+            await File.WriteAllBytesAsync(oldSource, "old archive"u8.ToArray());
+            await File.WriteAllBytesAsync(newSource, "new archive"u8.ToArray());
+
+            var oldArchive = await warehouse.StoreArchiveAsync(game, mod, oldSource);
+            var newArchive = await warehouse.StoreArchiveAsync(game, mod, newSource);
+            var oldHash = Convert.ToHexString(SHA256.HashData("old archive"u8)).ToLowerInvariant();
+            var oldRecoveryCopy = Path.Combine(paths.ModsDirectory, ".relay-archive-recovery", oldHash + ".archive");
+
+            await warehouse.RemoveArchiveAsync(
+                game,
+                mod with { ArchivePath = newArchive },
+                oldArchive,
+                oldHash);
+
+            Assert.False(File.Exists(oldArchive));
+            Assert.True(File.Exists(newArchive));
+            Assert.False(File.Exists(oldRecoveryCopy));
+            Assert.Empty(await warehouse.VerifyArchivesAsync(
+                game,
+                [mod with { ArchivePath = newArchive }]));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => warehouse.RemoveArchiveAsync(
+                game,
+                mod with { ArchivePath = newArchive },
+                newArchive,
+                Convert.ToHexString(SHA256.HashData("new archive"u8)).ToLowerInvariant()));
+
+            var backupDirectory = Path.Combine(root, "backups");
+            Directory.CreateDirectory(backupDirectory);
+            var previousVersionBackup = Path.Combine(backupDirectory, Path.GetFileName(oldArchive));
+            await File.WriteAllBytesAsync(previousVersionBackup, "old archive"u8.ToArray());
+            Assert.Equal(
+                oldArchive,
+                await warehouse.StoreArchiveAsync(
+                    game,
+                    mod with { ArchivePath = newArchive },
+                    previousVersionBackup));
+            Assert.Equal("old archive", await File.ReadAllTextAsync(oldArchive));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ModWarehouse_RecoveryCleanupFailureDoesNotRestoreDeletedArchiveRecord()
+    {
+        var root = CreateTemporaryDirectory();
+        string? readOnlyRecoveryCopy = null;
+        try
+        {
+            var paths = new AppDataPaths(root);
+            var warehouse = new ModWarehouseService(paths);
+            var game = new Game { Id = Guid.NewGuid(), Name = "Update Game", InstallPath = root };
+            var mod = new Mod { Id = Guid.NewGuid(), GameId = game.Id, Name = "Update Mod" };
+            var oldSource = Path.Combine(root, "mod-old.zip");
+            var newSource = Path.Combine(root, "mod-new.zip");
+            await File.WriteAllBytesAsync(oldSource, "old archive"u8.ToArray());
+            await File.WriteAllBytesAsync(newSource, "new archive"u8.ToArray());
+
+            var oldArchive = await warehouse.StoreArchiveAsync(game, mod, oldSource);
+            var newArchive = await warehouse.StoreArchiveAsync(game, mod, newSource);
+            var oldHash = Convert.ToHexString(SHA256.HashData("old archive"u8)).ToLowerInvariant();
+            readOnlyRecoveryCopy = Path.Combine(
+                paths.ModsDirectory,
+                ".relay-archive-recovery",
+                new string('a', 64) + ".archive");
+            await File.WriteAllTextAsync(readOnlyRecoveryCopy, "unreferenced recovery copy");
+            File.SetAttributes(readOnlyRecoveryCopy, FileAttributes.ReadOnly);
+
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(() => warehouse.RemoveArchiveAsync(
+                game,
+                mod with { ArchivePath = newArchive },
+                oldArchive,
+                oldHash));
+
+            Assert.False(File.Exists(oldArchive));
+            Assert.True(File.Exists(newArchive));
+            Assert.Empty(await warehouse.VerifyArchivesAsync(
+                game,
+                [mod with { ArchivePath = newArchive }]));
+        }
+        finally
+        {
+            if (readOnlyRecoveryCopy is not null && File.Exists(readOnlyRecoveryCopy))
+                File.SetAttributes(readOnlyRecoveryCopy, FileAttributes.Normal);
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ModWarehouse_RecoveryCleanupFailurePreservesStagedModForRollback()
+    {
+        var root = CreateTemporaryDirectory();
+        string? readOnlyRecoveryCopy = null;
+        try
+        {
+            var paths = new AppDataPaths(root);
+            var warehouse = new ModWarehouseService(paths);
+            var game = new Game { Id = Guid.NewGuid(), Name = "Delete Game", InstallPath = root };
+            var mod = new Mod { Id = Guid.NewGuid(), GameId = game.Id, Name = "Delete Mod" };
+            var source = Path.Combine(root, "mod.zip");
+            await File.WriteAllBytesAsync(source, "mod archive"u8.ToArray());
+            var archive = await warehouse.StoreArchiveAsync(game, mod, source);
+            readOnlyRecoveryCopy = Path.Combine(
+                paths.ModsDirectory,
+                ".relay-archive-recovery",
+                new string('b', 64) + ".archive");
+            await File.WriteAllTextAsync(readOnlyRecoveryCopy, "unreferenced recovery copy");
+            File.SetAttributes(readOnlyRecoveryCopy, FileAttributes.ReadOnly);
+
+            var staged = warehouse.StageDeleteMod(game, mod);
+            Assert.NotNull(staged);
+            Assert.Throws<UnauthorizedAccessException>(() => warehouse.CommitStagedModDeletion(staged));
+
+            Assert.True(Directory.Exists(staged.StagedPath));
+            warehouse.RestoreStagedModDeletion(staged);
+            Assert.True(File.Exists(archive));
+            Assert.Empty(await warehouse.VerifyArchivesAsync(game, [mod with { ArchivePath = archive }]));
+        }
+        finally
+        {
+            if (readOnlyRecoveryCopy is not null && File.Exists(readOnlyRecoveryCopy))
+                File.SetAttributes(readOnlyRecoveryCopy, FileAttributes.Normal);
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ModWarehouse_PartialStagedDeletionReportsPendingCleanup()
+    {
+        var root = CreateTemporaryDirectory();
+        FileStream? lockedFile = null;
+        try
+        {
+            var paths = new AppDataPaths(root);
+            var warehouse = new ModWarehouseService(paths);
+            var game = new Game { Id = Guid.NewGuid(), Name = "Locked Delete Game", InstallPath = root };
+            var mod = new Mod { Id = Guid.NewGuid(), GameId = game.Id, Name = "Locked Delete Mod" };
+            var source = Path.Combine(root, "mod.zip");
+            await File.WriteAllBytesAsync(source, "verified mod archive"u8.ToArray());
+            await warehouse.StoreArchiveAsync(game, mod, source);
+            var staged = warehouse.StageDeleteMod(game, mod);
+            Assert.NotNull(staged);
+
+            var lockedPath = Path.Combine(staged.StagedPath, "zz-locked.txt");
+            await File.WriteAllTextAsync(lockedPath, "hold deletion open");
+            lockedFile = new FileStream(lockedPath, FileMode.Open, FileAccess.Read, FileShare.None);
+
+            var result = warehouse.CommitStagedModDeletion(staged);
+
+            lockedFile.Dispose();
+            lockedFile = null;
+            Assert.False(result.CleanupCompleted);
+            Assert.Contains("sprzątanie", result.CleanupWarning, StringComparison.OrdinalIgnoreCase);
+            Assert.True(Directory.Exists(staged.StagedPath));
+            Assert.True(File.Exists(Path.Combine(
+                paths.ModsDirectory,
+                ".relay-archive-recovery",
+                Convert.ToHexString(SHA256.HashData("verified mod archive"u8)).ToLowerInvariant() + ".archive")));
+            var replacementFolder = warehouse.EnsureModFolder(game, mod);
+            Assert.NotEqual(staged.StagedPath, replacementFolder);
+        }
+        finally
+        {
+            lockedFile?.Dispose();
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ModWarehouse_ReportsCorruptArchiveAndNeverOverwritesCorruptRecoveryCopy()
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            var paths = new AppDataPaths(root);
+            var warehouse = new ModWarehouseService(paths);
+            var game = new Game { Id = Guid.NewGuid(), Name = "Corrupt Storage Game", InstallPath = root };
+            var mod = new Mod { Id = Guid.NewGuid(), GameId = game.Id, Name = "Corrupt Storage Mod" };
+            var source = Path.Combine(root, "mod.zip");
+            await File.WriteAllBytesAsync(source, "original archive"u8.ToArray());
+            var archive = await warehouse.StoreArchiveAsync(game, mod, source);
+            var storedMod = mod with { ArchivePath = archive };
+            var recovery = Assert.Single(Directory.EnumerateFiles(
+                paths.ModsDirectory,
+                "*.archive",
+                SearchOption.AllDirectories));
+
+            await File.WriteAllBytesAsync(archive, "changed archive!"u8.ToArray());
+            var archiveIssues = await warehouse.VerifyArchivesAsync(game, [storedMod]);
+            Assert.Contains(archiveIssues, issue => issue.Code == "ModArchiveFileChanged");
+
+            await File.WriteAllBytesAsync(recovery, "corrupt recovery"u8.ToArray());
+            var damagedRecoveryBytes = await File.ReadAllBytesAsync(recovery);
+            await Assert.ThrowsAnyAsync<IOException>(() => warehouse.StoreArchiveAsync(game, mod, source));
+            Assert.Equal(damagedRecoveryBytes, await File.ReadAllBytesAsync(recovery));
+            await Assert.ThrowsAnyAsync<IOException>(() => warehouse.RestoreArchiveAsync(game, storedMod));
+            Assert.Equal("changed archive!", await File.ReadAllTextAsync(archive));
+            var recoveryIssues = await warehouse.VerifyArchivesAsync(game, [storedMod]);
+            Assert.Contains(recoveryIssues, issue => issue.Code == "ModArchiveRecoveryCopyChanged");
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ModWarehouse_DoesNotBlessArchiveChangedAgainstCurrentIdentityFingerprint()
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            var paths = new AppDataPaths(root);
+            var warehouse = new ModWarehouseService(paths);
+            var game = new Game { Id = Guid.NewGuid(), Name = "Fingerprint Game", InstallPath = root };
+            var archive = Path.Combine(root, "fingerprint.zip");
+            await File.WriteAllBytesAsync(archive, "changed archive"u8.ToArray());
+            var info = new FileInfo(archive);
+            var modId = Guid.NewGuid();
+            var mod = new Mod
+            {
+                Id = modId,
+                GameId = game.Id,
+                Name = "Fingerprint Mod",
+                ArchivePath = archive,
+                Identity = new ModIdentity
+                {
+                    RelayModId = modId,
+                    GameId = game.Id,
+                    ContentSha256 = string.Empty,
+                    ArchiveSha256 = Convert.ToHexString(SHA256.HashData("original archive"u8))
+                        .ToLowerInvariant(),
+                    WorkContentSignature = string.Empty,
+                    AnalyzedArchiveSize = info.Length,
+                    AnalyzedArchiveLastWriteUtc = new DateTimeOffset(
+                        info.LastWriteTimeUtc,
+                        TimeSpan.Zero)
+                }
+            };
+
+            await Assert.ThrowsAsync<IOException>(() =>
+                warehouse.StoreArchiveAsync(game, mod, archive));
+
+            Assert.False(Directory.Exists(paths.ModsDirectory));
         }
         finally
         {
@@ -2761,6 +4611,74 @@ public sealed class InfrastructureTests
             Assert.True(File.Exists(migrated[mod.Id]));
             Assert.Equal("AKTYWNY", mod.Status);
             Assert.Equal("keep metadata", mod.ErrorMessage);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ModWarehouse_MigrationIndexesExistingAndNewModFolders()
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            var warehouse = new ModWarehouseService(new AppDataPaths(root));
+            var game = new Game
+            {
+                Id = Guid.NewGuid(),
+                Name = "Warehouse scale fixture",
+                InstallPath = root
+            };
+            var gameFolder = warehouse.EnsureGameFolder(game);
+            var legacyFolder = Path.Combine(gameFolder, "legacy-mod-folder");
+            Directory.CreateDirectory(legacyFolder);
+            var legacyMod = new Mod
+            {
+                Id = Guid.NewGuid(),
+                GameId = game.Id,
+                Name = "Renamed legacy mod",
+                ArchivePath = Path.Combine(root, "legacy-mod.zip")
+            };
+            await File.WriteAllTextAsync(legacyMod.ArchivePath, "legacy");
+            await File.WriteAllTextAsync(
+                Path.Combine(legacyFolder, ".relay-manifest.json"),
+                JsonSerializer.Serialize(new { GameId = game.Id, ModId = legacyMod.Id }));
+
+            var mods = new List<Mod> { legacyMod };
+            for (var index = 0; index < 1000; index++)
+            {
+                var archivePath = Path.Combine(root, $"synthetic-{index:D4}.zip");
+                await File.WriteAllTextAsync(archivePath, $"archive {index}");
+                mods.Add(new Mod
+                {
+                    Id = Guid.NewGuid(),
+                    GameId = game.Id,
+                    Name = $"Synthetic mod {index:D4}",
+                    ArchivePath = archivePath
+                });
+            }
+
+            var migrated = await warehouse.MigrateAsync([game], mods);
+
+            Assert.Equal(mods.Count, migrated.Count);
+            Assert.Equal(
+                mods.Count,
+                Directory.EnumerateDirectories(gameFolder).Count());
+            Assert.True(File.Exists(Path.Combine(legacyFolder, ".relay-manifest.json")));
+            var manifestIds = Directory.EnumerateDirectories(gameFolder)
+                .Select(directory => Path.Combine(directory, ".relay-manifest.json"))
+                .Where(File.Exists)
+                .Select(path => JsonDocument.Parse(File.ReadAllText(path)))
+                .Select(document =>
+                {
+                    using (document)
+                        return Guid.Parse(document.RootElement.GetProperty("ModId").GetString()!);
+                })
+                .ToArray();
+            Assert.Equal(mods.Count, manifestIds.Distinct().Count());
+            Assert.Equal(mods.Select(mod => mod.Id).ToHashSet(), manifestIds.ToHashSet());
         }
         finally
         {
@@ -3258,6 +5176,11 @@ public sealed class InfrastructureTests
             Assert.Equal("Godot Engine 4.x", result.EngineName);
             Assert.True(result.GodotScore >= 100);
             Assert.True(result.GodotScore - result.UnrealScore >= 30);
+
+            var testRoot = Environment.GetEnvironmentVariable("RELAY_TEST_DATA_ROOT");
+            Assert.False(string.IsNullOrWhiteSpace(testRoot));
+            Assert.True(Directory.Exists(Path.Combine(testRoot!, "EngineDetectionCache")));
+            Assert.True(File.Exists(Path.Combine(testRoot!, "logs", "engine-detection.log")));
         }
         finally
         {
@@ -3450,6 +5373,45 @@ public sealed class InfrastructureTests
         }
     }
 
+    [Theory]
+    [InlineData(4L, 10, 3)]
+    [InlineData(100L, 1, 1)]
+    public async Task NestedArchiveExtractionEnforcesAggregateBudgetAndCleansPartialResults(
+        long maximumExpandedBytes,
+        int maximumEntries,
+        int payloadBytes)
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            var workDirectory = Path.Combine(root, "work");
+            Directory.CreateDirectory(workDirectory);
+            foreach (var name in new[] { "first.zip", "second.zip" })
+            {
+                using var archive = ZipFile.Open(Path.Combine(workDirectory, name), ZipArchiveMode.Create);
+                await using var entry = archive.CreateEntry("payload.txt").Open();
+                await entry.WriteAsync(new byte[payloadBytes]);
+            }
+
+            var budget = new ModLibraryService.NestedArchiveExtractionBudget(
+                maximumExpandedBytes,
+                maximumEntries);
+            await Assert.ThrowsAsync<InvalidDataException>(() =>
+                ModLibraryService.ExtractNestedArchivesAsync(
+                    workDirectory,
+                    CancellationToken.None,
+                    budget));
+
+            var nestedDirectory = Path.Combine(workDirectory, "_nested");
+            Assert.True(Directory.Exists(nestedDirectory));
+            Assert.Empty(Directory.EnumerateDirectories(nestedDirectory));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
     [Fact]
     public async Task ModLibrary_ImportsNestedZipWithIoStoreFiles()
     {
@@ -3489,9 +5451,12 @@ public sealed class InfrastructureTests
             Assert.Equal("NIEZAINSTALOWANY", result.Status);
             Assert.True(File.Exists(result.ArchivePath));
             Assert.Contains(scannedPaths, path =>
-                Directory.Exists(path)
-                && Path.GetFileName(Path.TrimEndingDirectorySeparator(path)).Equals("_work",
-                    StringComparison.OrdinalIgnoreCase));
+                Path.GetFileName(Path.TrimEndingDirectorySeparator(path))
+                    .StartsWith(".relay-import-", StringComparison.OrdinalIgnoreCase));
+            var workDirectory = Path.Combine(Path.GetDirectoryName(result.ArchivePath)!, "_work");
+            Assert.True(Directory.Exists(workDirectory));
+            Assert.Contains(Directory.EnumerateFiles(workDirectory, "*", SearchOption.AllDirectories),
+                path => Path.GetExtension(path).Equals(".ucas", StringComparison.OrdinalIgnoreCase));
         }
         finally
         {
@@ -3753,8 +5718,11 @@ public sealed class InfrastructureTests
                 await using (var stream = archive.CreateEntry(
                                  "BepInEx/patchers/Example/Patcher.dll").Open())
                     await stream.WriteAsync("patcher"u8.ToArray());
+                await using (var stream = archive.CreateEntry("plugins/RootPlugin.dll").Open())
+                    await stream.WriteAsync("root plugin"u8.ToArray());
                 await using (var stream = archive.CreateEntry("manifest.json").Open())
-                    await stream.WriteAsync("{\"name\":\"Example\"}"u8.ToArray());
+                    await stream.WriteAsync(
+                        "{\"name\":\"Example\",\"loader\":\"BepInEx\"}"u8.ToArray());
             }
 
             var paths = new AppDataPaths(Path.Combine(root, "relay-data"));
@@ -3770,7 +5738,7 @@ public sealed class InfrastructureTests
                 archivePath);
             Assert.StartsWith("BepInEx", imported.ModType);
             Assert.Contains("Wykryto BepInEx", imported.CompatibilityMessage);
-            Assert.Equal(3, shield.ScanCalls);
+            Assert.Equal(2, shield.ScanCalls);
 
             var mod = new Mod
             {
@@ -3786,8 +5754,13 @@ public sealed class InfrastructureTests
             var installed = await service.InstallAsync(mod, gameDirectory);
 
             Assert.Equal("AKTYWNY", installed.Status);
-            Assert.Equal(3, installed.CopiedFiles.Count);
+            Assert.Equal(4, installed.CopiedFiles.Count);
             Assert.Contains(Path.Combine(gameDirectory, "BepInEx", "plugins", "Example", "Plugin.dll"),
+                installed.CopiedFiles);
+            Assert.Contains(Path.Combine(gameDirectory, "BepInEx", "plugins", "RootPlugin.dll"),
+                installed.CopiedFiles);
+            Assert.DoesNotContain(
+                Path.Combine(gameDirectory, "BepInEx", "plugins", "plugins", "RootPlugin.dll"),
                 installed.CopiedFiles);
             Assert.Contains(Path.Combine(gameDirectory, "BepInEx", "config", "Example", "settings.cfg"),
                 installed.CopiedFiles);
@@ -3875,7 +5848,7 @@ public sealed class InfrastructureTests
             };
 
             Assert.Contains("Nie wykryto kompletnego BepInEx", imported.CompatibilityMessage);
-            Assert.Equal(3, shield.ScanCalls);
+            Assert.Equal(2, shield.ScanCalls);
             var result = await service.InstallAsync(mod, gameDirectory);
 
             Assert.Equal("BŁĄD", result.Status);
@@ -3940,7 +5913,7 @@ public sealed class InfrastructureTests
 
             Assert.StartsWith("MelonLoader", imported.ModType);
             Assert.Contains("Nie wykryto kompletnego MelonLoadera", imported.CompatibilityMessage);
-            Assert.Equal(3, shield.ScanCalls);
+            Assert.Equal(2, shield.ScanCalls);
 
             var result = await service.InstallAsync(mod, gameDirectory);
 
@@ -4304,9 +6277,12 @@ public sealed class InfrastructureTests
             inner.VerifyAsync(game, requiredOriginalPaths, cancellationToken);
     }
 
-    private sealed class ConfigurationTestModLibraryService(Guid? failedInstallModId = null)
+    private sealed class ConfigurationTestModLibraryService(
+        Guid? failedInstallModId = null,
+        bool? rollbackCompleted = true)
         : IModLibraryService
     {
+        public bool ThrowOnInstall { get; set; }
         public List<(Guid ModId, string Status)> Transitions { get; } = [];
 
         public Task<ModVerificationResult> VerifyAsync(
@@ -4370,6 +6346,13 @@ public sealed class InfrastructureTests
             CancellationToken cancellationToken = default) =>
             Task.FromException<ModImportResult>(new NotSupportedException());
 
+        public Task<ModImportResult> PrepareUpdateArchiveAsync(
+            Game game,
+            Mod existingMod,
+            string archivePath,
+            CancellationToken cancellationToken = default) =>
+            Task.FromException<ModImportResult>(new NotSupportedException());
+
         public string FindPakDirectory(string installPath) => string.Empty;
         public string FindGodotModDirectory(string installPath) => string.Empty;
         public string FindUnityModDirectory(string installPath) => string.Empty;
@@ -4385,13 +6368,15 @@ public sealed class InfrastructureTests
             CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (ThrowOnInstall)
+                throw new IOException("Symulowane przerwanie przywracania.");
             if (mod.Id == failedInstallModId)
             {
                 Transitions.Add((mod.Id, "BŁĄD"));
                 return Task.FromResult(CreateResult(mod, "BŁĄD") with
                 {
                     ErrorMessage = "Symulowany błąd instalacji.",
-                    RollbackCompleted = true
+                    RollbackCompleted = rollbackCompleted
                 });
             }
 
@@ -4437,7 +6422,7 @@ public sealed class InfrastructureTests
         string scanStatus = "CLEAN",
         string? detectedThreat = null,
         bool isAvailable = true,
-        bool actualHashes = false,
+        bool actualHashes = true,
         string? workStatus = null,
         Action<string>? afterScan = null) : IRelayShieldService
     {
@@ -4790,6 +6775,17 @@ public sealed class InfrastructureTests
             runningGameDetector: new FakeRunningGameDetector(isRunning: false),
             modRepository: new SqliteModRepository(paths));
         return (service, game, modId, destination, paths, backupPath);
+    }
+
+    private static async Task<int> CountDeploymentRowsAsync(string databasePath, Guid modId)
+    {
+        await using var connection = new SqliteConnection(
+            $"Data Source={databasePath};Mode=ReadWriteCreate");
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT COUNT(*) FROM DeploymentRegistry WHERE ModId = $modId;";
+        command.Parameters.AddWithValue("$modId", modId.ToString("D"));
+        return Convert.ToInt32(await command.ExecuteScalarAsync());
     }
 
     private static string CreateTemporaryDirectory()

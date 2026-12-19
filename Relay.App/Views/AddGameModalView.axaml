@@ -4,6 +4,7 @@
              xmlns:vm="using:Relay.App.ViewModels"
              x:Class="Relay.App.Views.AddGameModalView"
              x:DataType="vm:MainWindowViewModel"
+             input:KeyboardNavigation.TabNavigation="Cycle"
              input:DragDrop.AllowDrop="True"
              input:DragDrop.DragEnter="OnDragEnter"
              input:DragDrop.DragLeave="OnDragLeave"
@@ -14,8 +15,9 @@
   <ContentControl Classes="modal-surface" Classes.drop-active="{Binding IsDropTargetActive}" Margin="36">
     <Grid ColumnDefinitions="150,*" ColumnSpacing="22">
       <StackPanel Grid.Column="0" Spacing="12" VerticalAlignment="Center">
-        <Border Width="132" Height="132" CornerRadius="20" ClipToBounds="True"
-                Background="#27251F" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1">
+        <Border Classes="mod-library-game-icon" Width="132" Height="132" CornerRadius="20"
+                Background="#27251F">
+          <Border CornerRadius="18" ClipToBounds="True">
           <Grid>
             <Image Source="{Binding GameIconPreview}" Stretch="UniformToFill"
                    IsVisible="{Binding HasGameIconPreview}" />
@@ -26,8 +28,10 @@
                     StrokeLineCap="Round" />
             </Viewbox>
           </Grid>
+          </Border>
         </Border>
         <Button Classes="dynamic-push neon-pill neon-orange compact"
+                AutomationProperties.Name="Wybierz ikonę gry"
                 Command="{Binding ChooseGameIconCommand}" HorizontalAlignment="Stretch">
           <StackPanel Classes="neon-pill-content">
             <Path Classes="neon-pill-icon" Data="{StaticResource NeonIconImage}" />
@@ -45,7 +49,8 @@
 
         <StackPanel Spacing="5">
           <TextBlock Text="Nazwa gry" Classes="muted" FontSize="11" />
-          <TextBox Text="{Binding GameName, Mode=TwoWay}" Watermark="Wyszukaj w katalogu Steam"
+          <TextBox x:Name="GameNameInput" Text="{Binding GameName, Mode=TwoWay}" AutomationProperties.Name="Nazwa gry"
+                   Watermark="Wyszukaj w katalogu Steam"
                    KeyDown="OnCatalogKeyDown" />
           <ProgressBar IsIndeterminate="True" Height="3" IsVisible="{Binding IsCatalogLoading}" />
           <TextBlock Text="{Binding CatalogStatus}" Classes="muted" FontSize="10" TextWrapping="Wrap" />
@@ -63,6 +68,7 @@
                 <ItemsControl.ItemTemplate>
                   <DataTemplate x:DataType="vm:CatalogSuggestionViewModel">
                     <Button Classes="catalog-suggestion-row dynamic-push"
+                            AutomationProperties.Name="{Binding Name, StringFormat='Wybierz grę: {0}'}"
                             Classes.selected="{Binding IsHighlighted}"
                             Command="{Binding $parent[UserControl].DataContext.SelectCatalogGameCommand}"
                             CommandParameter="{Binding Game}">
@@ -100,8 +106,10 @@
           <TextBlock Text="Folder instalacji" Classes="muted" FontSize="11" />
           <Grid ColumnDefinitions="*,Auto" ColumnSpacing="7">
             <TextBox Grid.Column="0" Text="{Binding GameInstallPath, Mode=TwoWay}"
+                     AutomationProperties.Name="Folder instalacji gry"
                      Watermark="Wskaż istniejący folder gry" />
             <Button Grid.Column="1" Classes="dynamic-push neon-pill neon-orange compact"
+                    AutomationProperties.Name="Wybierz folder instalacji gry"
                     Command="{Binding ChooseGameFolderCommand}">
               <StackPanel Classes="neon-pill-content">
                 <Path Classes="neon-pill-icon" Data="{StaticResource NeonIconFolder}" />
@@ -111,38 +119,48 @@
           </Grid>
         </StackPanel>
 
-        <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
-          <StackPanel Grid.Column="0" Spacing="5">
+        <Grid ColumnDefinitions="1.25*,*" ColumnSpacing="10">
+          <StackPanel Grid.Column="0" Spacing="4">
             <TextBlock Text="Platforma" Classes="muted" FontSize="11" />
-            <Button Classes="platform-picker dynamic-push"
+            <Button x:Name="PlatformPicker" Classes="platform-picker dynamic-push"
+                    AutomationProperties.Name="{Binding GamePlatform, StringFormat='Platforma: {0}'}"
                     Command="{Binding TogglePlatformDropdownCommand}">
-              <Grid ColumnDefinitions="*,Auto">
-                <TextBlock Text="{Binding GamePlatform}" VerticalAlignment="Center" />
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <TextBlock Text="{Binding GamePlatform}" VerticalAlignment="Center"
+                           TextTrimming="CharacterEllipsis" />
                 <Canvas Grid.Column="1" Width="16" Height="16" VerticalAlignment="Center">
                   <Path Data="M4,6 L8,10 L12,6" Stroke="{StaticResource TextMutedBrush}"
                         StrokeThickness="1.5" StrokeLineCap="Round" StrokeJoin="Round" />
                 </Canvas>
               </Grid>
             </Button>
+            <Popup IsOpen="{Binding IsPlatformDropdownOpen, Mode=TwoWay}"
+                   PlacementTarget="{Binding #PlatformPicker}"
+                   Placement="BottomEdgeAlignedLeft" HorizontalOffset="-22" VerticalOffset="-16"
+                   IsLightDismissEnabled="True">
+              <Border Classes="platform-menu" Width="{Binding #PlatformPicker.Bounds.Width}" Margin="22">
+                <ScrollViewer MaxHeight="224" VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled">
+                  <ItemsControl ItemsSource="{Binding PlatformOptions}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate>
+                        <Button Classes="platform-option" Content="{Binding}"
+                                Command="{Binding $parent[ItemsControl].DataContext.SelectPlatformCommand}"
+                                CommandParameter="{Binding}" />
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </ScrollViewer>
+              </Border>
+            </Popup>
           </StackPanel>
-          <StackPanel Grid.Column="1" Spacing="5">
+          <StackPanel Grid.Column="1" Spacing="4">
             <TextBlock Text="Wersja" Classes="muted" FontSize="11" />
-            <TextBox Text="{Binding GameVersion, Mode=TwoWay}" Watermark="Opcjonalnie" />
+            <TextBox Classes="game-version-field" Text="{Binding GameVersion, Mode=TwoWay}"
+                     AutomationProperties.Name="Wersja gry"
+                     Watermark="Opcjonalnie" />
           </StackPanel>
         </Grid>
-
-        <Border IsVisible="{Binding IsPlatformDropdownOpen}" Background="{StaticResource FieldBrush}"
-                BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="9" Padding="4">
-          <ItemsControl ItemsSource="{Binding PlatformOptions}">
-            <ItemsControl.ItemTemplate>
-              <DataTemplate>
-                <Button Classes="platform-option" Content="{Binding}"
-                        Command="{Binding $parent[ItemsControl].DataContext.SelectPlatformCommand}"
-                        CommandParameter="{Binding}" />
-              </DataTemplate>
-            </ItemsControl.ItemTemplate>
-          </ItemsControl>
-        </Border>
 
         <TextBlock Text="{Binding GameDetectionStatus}" Classes="muted" FontSize="10"
                    Classes.path-valid="{Binding IsGamePathValid}"
@@ -151,13 +169,15 @@
                    Foreground="#FFFF8C75" FontSize="11" TextWrapping="Wrap" />
 
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="10" Margin="0,3,0,0">
-          <Button Classes="dynamic-push neon-pill neon-red" Command="{Binding GoBackCommand}">
+          <Button Classes="dynamic-push neon-pill neon-red" AutomationProperties.Name="Wstecz"
+                  Command="{Binding GoBackCommand}">
             <StackPanel Classes="neon-pill-content">
               <Path Classes="neon-pill-icon" Data="{StaticResource NeonIconBack}" />
               <TextBlock Text="WSTECZ" />
             </StackPanel>
           </Button>
           <Button Classes="dynamic-push neon-pill neon-orange"
+                  AutomationProperties.Name="{Binding GameSaveButtonText}"
                   IsEnabled="{Binding !IsBusy}" Command="{Binding AddGameCommand}">
             <StackPanel Classes="neon-pill-content">
               <Path Classes="neon-pill-icon" Data="{StaticResource NeonIconConfirm}" />

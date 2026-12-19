@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 using Relay.Core.Interfaces;
 using Relay.Core.Models;
 
@@ -21,6 +22,70 @@ public sealed class ModDependencyGraphService(IModDependencyGraphRepository repo
             throw new ArgumentException("Id gry nie może być pusty.", nameof(gameId));
         var snapshot = await repository.GetDependencyGraphSnapshotAsync(gameId, cancellationToken);
         return BuildGraph(snapshot, cancellationToken);
+    }
+
+    public async Task<ModDependencyGraph> GetGraphForPlannedModsAsync(
+        Guid gameId,
+        IReadOnlyList<Mod> plannedMods,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(plannedMods);
+        if (gameId == Guid.Empty)
+            throw new ArgumentException("Id gry nie może być pusty.", nameof(gameId));
+
+        var snapshot = await repository.GetDependencyGraphSnapshotAsync(gameId, cancellationToken);
+        if (!PlannedModSetValidator.MatchesPersistedSnapshot(gameId, snapshot.Mods, plannedMods))
+            throw new InvalidOperationException("Dane modów zmieniły się przed zbudowaniem planowanego grafu.");
+
+        var plannedById = plannedMods.ToDictionary(mod => mod.Id);
+        var currentById = snapshot.Mods.ToDictionary(mod => mod.Id);
+        var changedIdentityIds = plannedMods
+            .Where(mod => !string.Equals(
+                JsonSerializer.Serialize(mod.Identity),
+                JsonSerializer.Serialize(currentById[mod.Id].Identity),
+                StringComparison.Ordinal))
+            .Select(mod => mod.Id)
+            .ToHashSet();
+        if (changedIdentityIds.Count == 0)
+            return BuildGraph(snapshot with { Mods = plannedMods }, cancellationToken);
+
+        var sources = snapshot.Sources
+            .Where(source => !changedIdentityIds.Contains(source.SourceModId))
+            .ToList();
+        var declarations = snapshot.Declarations
+            .Where(declaration => !changedIdentityIds.Contains(declaration.SourceModId))
+            .ToList();
+        foreach (var modId in changedIdentityIds)
+        {
+            var mod = plannedById[modId];
+            if (mod.Identity is not { } identity)
+                continue;
+
+            var analysis = identity.DependencyAnalysis;
+            sources.Add(new ModDependencyGraphSource
+            {
+                GameId = gameId,
+                SourceModId = mod.Id,
+                ContentSha256 = identity.ContentSha256,
+                Status = analysis.Status,
+                AnalyzedAt = analysis.AnalyzedAt,
+                Diagnostics = analysis.Diagnostics
+            });
+            declarations.AddRange(analysis.Declarations.Select(declaration =>
+                new ModDependencyGraphDeclaration
+                {
+                    GameId = gameId,
+                    SourceModId = mod.Id,
+                    Declaration = declaration
+                }));
+        }
+
+        return BuildGraph(snapshot with
+        {
+            Mods = plannedMods,
+            Sources = sources,
+            Declarations = declarations
+        }, cancellationToken);
     }
 
     public async Task<ModDependencyGraphTraversal> GetDependenciesAsync(
@@ -239,7 +304,7 @@ public sealed class ModDependencyGraphService(IModDependencyGraphRepository repo
         };
     }
 
-    private static ModDependencyGraph BuildGraph(
+    internal static ModDependencyGraph BuildGraph(
         ModDependencyGraphSnapshot snapshot,
         CancellationToken cancellationToken)
     {
@@ -252,6 +317,19 @@ public sealed class ModDependencyGraphService(IModDependencyGraphRepository repo
             .GroupBy(item => item.SourceModId)
             .ToDictionary(group => group.Key, group => group.Select(item => item.Declaration).ToArray());
         var aliases = BuildAliases(mods);
+        foreach (var source in snapshot.ConnectSources.Where(source =>
+                     source.Platform == ConnectPlatform.Thunderstore
+                     && source.Status == ConnectSourceStatus.Confirmed
+                     && source.RecognitionMethod == ConnectRecognitionMethod.PlatformApi
+                     && source.LastVerifiedAt is not null))
+        {
+            var mod = mods.FirstOrDefault(mod => mod.Id == source.ModId);
+            if (mod?.Identity is { } identity && source.Evidence.Any(evidence =>
+                evidence.Kind == "ThunderstoreArchiveManifest"
+                && evidence.Confidence == ModIdentityConfidence.Confirmed
+                && evidence.Value == $"{source.PackageId}-{identity.Version}"))
+                AddAlias(aliases, ModDependencyTargetKind.Package, source.PackageId, mod, identity.Name, identity.Version);
+        }
 
         foreach (var mod in mods)
         {

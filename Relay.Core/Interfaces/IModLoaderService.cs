@@ -14,5 +14,6 @@ public interface IModLoaderService
         Mod mod,
         ModLoaderInstallPlan plan,
         IReadOnlyCollection<string> confirmedExistingFiles,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        bool installationConfirmed = false);
 }

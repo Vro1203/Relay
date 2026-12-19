@@ -18,6 +18,8 @@ public sealed record ModDeploymentFile
 public sealed record ModImportResult
 {
     public Guid ModId { get; init; } = Guid.NewGuid();
+    public bool IsAlreadyInLibrary { get; init; }
+    public Mod? ExistingMod { get; init; }
     public bool? RollbackCompleted { get; init; }
     public bool RequiresFileReplacementConfirmation { get; init; }
     public IReadOnlyList<string> ExistingFiles { get; init; } = [];
@@ -37,6 +39,7 @@ public sealed record ModImportResult
     public UnityModRecognition? UnityRecognition { get; init; }
     public RelayShieldScanResult? ArchiveScan { get; init; }
     public RelayShieldScanResult? ExtractedScan { get; init; }
+    public string? StagedWorkDirectory { get; init; }
 }
 
 public sealed record ModVerificationResult
@@ -81,6 +84,11 @@ public interface IModLibraryService
         string archivePath,
         Guid modId,
         CancellationToken cancellationToken = default);
+    Task<ModImportResult> PrepareUpdateArchiveAsync(
+        Game game,
+        Mod existingMod,
+        string archivePath,
+        CancellationToken cancellationToken = default);
 
     string FindPakDirectory(string installPath);
     string FindGodotModDirectory(string installPath);
@@ -92,6 +100,13 @@ public interface IModLibraryService
         string installPath,
         string? targetDirectory = null,
         CancellationToken cancellationToken = default);
+    Task<ModImportResult> InstallAndVerifyAsync(
+        Mod mod,
+        string installPath,
+        Func<CancellationToken, Task> verifyBeforeCommit,
+        CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException(
+            "This mod library implementation does not support verification within an install transaction.");
     Task<ModImportResult> InstallManagedLoaderAsync(
         Mod mod,
         string installPath,

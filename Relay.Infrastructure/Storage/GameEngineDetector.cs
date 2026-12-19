@@ -18,8 +18,29 @@ public sealed class GameEngineDetector : IGameEngineDetector
     private const int UnrealExeMinimumScore = 70;
     private const int GodotMinimumScore = 70;
     private const int EngineLeadMinimum = 30;
+    private const int MaximumFingerprintEntries = 500;
     private static readonly ConcurrentDictionary<string, EngineCacheEntry> MemoryCache =
         new(StringComparer.OrdinalIgnoreCase);
+    private readonly AppDataPaths _paths;
+
+    public GameEngineDetector(AppDataPaths? paths = null)
+    {
+        _paths = paths ?? new AppDataPaths();
+    }
+
+    private bool IsTestDataRoot =>
+        !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("RELAY_TEST_DATA_ROOT"));
+
+    private string RelayAuxiliaryDirectory(string childDirectory)
+    {
+        if (IsTestDataRoot)
+            return Path.Combine(_paths.RootDirectory, childDirectory);
+
+        return Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Relay",
+            childDirectory);
+    }
 
     public async Task<EngineDetectionResult> DetectAsync(
         string installPath,
@@ -150,7 +171,9 @@ public sealed class GameEngineDetector : IGameEngineDetector
         return result;
     }
 
-    private static IEnumerable<string> EnumerateDirectoriesSafe(string root)
+    private static IEnumerable<string> EnumerateDirectoriesSafe(
+        string root,
+        bool failOnAccessErrors = false)
     {
         var pending = new Stack<string>();
         pending.Push(root);
@@ -158,20 +181,28 @@ public sealed class GameEngineDetector : IGameEngineDetector
         {
             var directory = pending.Pop();
             string[]? directories = null;
-            try { directories = Directory.GetDirectories(directory); }
-            catch (UnauthorizedAccessException) { }
-            catch (IOException) { }
+            try
+            {
+                directories = Directory.GetDirectories(directory);
+            }
+            catch (UnauthorizedAccessException) when (!failOnAccessErrors) { }
+            catch (IOException) when (!failOnAccessErrors) { }
             if (directories is null)
                 continue;
             foreach (var child in directories)
             {
+                if (IsIgnoredEnginePath(root, child))
+                    continue;
                 yield return child;
                 pending.Push(child);
             }
         }
     }
 
-    private static IEnumerable<string> EnumerateFiles(string root, CancellationToken cancellationToken)
+    private static IEnumerable<string> EnumerateFiles(
+        string root,
+        CancellationToken cancellationToken,
+        bool failOnAccessErrors = false)
     {
         var pending = new Stack<string>();
         pending.Push(root);
@@ -179,11 +210,16 @@ public sealed class GameEngineDetector : IGameEngineDetector
         {
             cancellationToken.ThrowIfCancellationRequested();
             var directory = pending.Pop();
+            if (IsIgnoredEnginePath(root, directory))
+                continue;
             string[]? files = null;
             string[]? directories = null;
-            try { files = Directory.GetFiles(directory); }
-            catch (UnauthorizedAccessException) { }
-            catch (IOException) { }
+            try
+            {
+                files = Directory.GetFiles(directory);
+            }
+            catch (UnauthorizedAccessException) when (!failOnAccessErrors) { }
+            catch (IOException) when (!failOnAccessErrors) { }
             if (files is not null)
             {
                 foreach (var file in files)
@@ -192,9 +228,12 @@ public sealed class GameEngineDetector : IGameEngineDetector
                     yield return file;
                 }
             }
-            try { directories = Directory.GetDirectories(directory); }
-            catch (UnauthorizedAccessException) { }
-            catch (IOException) { }
+            try
+            {
+                directories = Directory.GetDirectories(directory);
+            }
+            catch (UnauthorizedAccessException) when (!failOnAccessErrors) { }
+            catch (IOException) when (!failOnAccessErrors) { }
             if (directories is null)
                 continue;
             foreach (var child in directories)
@@ -1760,28 +1799,62 @@ public sealed class GameEngineDetector : IGameEngineDetector
         return Convert.ToHexString(hash);
     }
 
-    private static string CreateFingerprint(string root)
+    private static string? CreateFingerprint(string root)
     {
-        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         try
         {
-            foreach (var path in EnumerateFiles(root, CancellationToken.None)
-                         .Take(500)
-                         .OrderBy(path => path, StringComparer.OrdinalIgnoreCase))
+            var entries = new List<(string Path, bool IsDirectory)>();
+            foreach (var path in EnumerateFiles(
+                         root,
+                         CancellationToken.None,
+                         failOnAccessErrors: true))
             {
-                var info = new FileInfo(path);
-                var text = $"{DetectionRulesVersion}|{path}|{info.Length}|{info.LastWriteTimeUtc.Ticks}";
+                if (entries.Count >= MaximumFingerprintEntries)
+                    return null;
+                entries.Add((path, false));
+            }
+
+            foreach (var path in EnumerateDirectoriesSafe(root, failOnAccessErrors: true))
+            {
+                if (entries.Count >= MaximumFingerprintEntries)
+                    return null;
+                entries.Add((path, true));
+            }
+
+            entries.Sort((left, right) =>
+                StringComparer.OrdinalIgnoreCase.Compare(left.Path, right.Path));
+            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            foreach (var entry in entries)
+            {
+                FileSystemInfo info = entry.IsDirectory
+                    ? new DirectoryInfo(entry.Path)
+                    : new FileInfo(entry.Path);
+                info.Refresh();
+                if (!info.Exists)
+                    return null;
+
+                var length = info is FileInfo file ? file.Length : 0;
+                var kind = entry.IsDirectory ? "Directory" : "File";
+                var text = $"{DetectionRulesVersion}|{kind}|{entry.Path}|{length}|{info.LastWriteTimeUtc.Ticks}";
                 hash.AppendData(Encoding.UTF8.GetBytes(text));
             }
+            return Convert.ToHexString(hash.GetHashAndReset());
         }
-        catch { }
-        return Convert.ToHexString(hash.GetHashAndReset());
+        catch (Exception exception) when (
+            exception is IOException
+                or UnauthorizedAccessException
+                or System.Security.SecurityException)
+        {
+            return null;
+        }
     }
 
-    private static bool TryReadCache(string root, string cacheKey, out EngineDetectionResult result)
+    private bool TryReadCache(string root, string cacheKey, out EngineDetectionResult result)
     {
         result = null!;
         var fingerprint = CreateFingerprint(root);
+        if (fingerprint is null)
+            return false;
         if (MemoryCache.TryGetValue(cacheKey, out var memory) &&
             memory.Fingerprint == fingerprint &&
             DateTimeOffset.UtcNow - memory.CachedAt < TimeSpan.FromHours(24))
@@ -1791,9 +1864,7 @@ public sealed class GameEngineDetector : IGameEngineDetector
         }
         try
         {
-            var cacheDirectory = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "Relay", "EngineDetectionCache");
+            var cacheDirectory = RelayAuxiliaryDirectory("EngineDetectionCache");
             var cachePath = Path.Combine(cacheDirectory, cacheKey + ".json");
             if (!File.Exists(cachePath))
                 return false;
@@ -1811,15 +1882,16 @@ public sealed class GameEngineDetector : IGameEngineDetector
         }
     }
 
-    private static void WriteCache(string root, string cacheKey, EngineDetectionResult result)
+    private void WriteCache(string root, string cacheKey, EngineDetectionResult result)
     {
         try
         {
-            var cacheDirectory = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "Relay", "EngineDetectionCache");
+            var cacheDirectory = RelayAuxiliaryDirectory("EngineDetectionCache");
             Directory.CreateDirectory(cacheDirectory);
-            var entry = new EngineCacheEntry(result, CreateFingerprint(root), DateTimeOffset.UtcNow);
+            var fingerprint = CreateFingerprint(root);
+            if (fingerprint is null)
+                return;
+            var entry = new EngineCacheEntry(result, fingerprint, DateTimeOffset.UtcNow);
             MemoryCache[cacheKey] = entry;
             File.WriteAllText(
                 Path.Combine(cacheDirectory, cacheKey + ".json"),
@@ -1828,7 +1900,7 @@ public sealed class GameEngineDetector : IGameEngineDetector
         catch { }
     }
 
-    private static void WriteDiagnostic(
+    private void WriteDiagnostic(
         string root,
         EngineDetectionResult result,
         IReadOnlyCollection<string> paths,
@@ -1836,9 +1908,7 @@ public sealed class GameEngineDetector : IGameEngineDetector
     {
         try
         {
-            var logDirectory = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "Relay", "logs");
+            var logDirectory = RelayAuxiliaryDirectory("logs");
             Directory.CreateDirectory(logDirectory);
             var lines = new List<string>
             {

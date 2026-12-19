@@ -7,6 +7,7 @@ using System.Reflection.PortableExecutable;
 using Microsoft.Data.Sqlite;
 using Relay.Core.Interfaces;
 using Relay.Core.Models;
+using Relay.Infrastructure.Connect;
 using Relay.Infrastructure.Database;
 using Relay.Infrastructure.Storage;
 using Xunit;
@@ -58,8 +59,29 @@ public sealed class ModDependencyCheckTests
                     TargetKind = ModDependencyTargetKind.Package,
                     TargetPackageId = "package-target",
                     TargetVersion = "1.0.0",
+                    VersionConstraintKind = ModDependencyVersionConstraintKind.Exact,
                     RawDeclaration = "Fixture-PackageTarget-1.0.0",
                     Source = "manifest.json#/dependencies/0",
+                    Confidence = ModIdentityConfidence.Confirmed
+                },
+                new ModDependencyDeclaration
+                {
+                    Kind = ModDependencyKind.Required,
+                    TargetKind = ModDependencyTargetKind.Package,
+                    TargetPackageId = "package-target",
+                    TargetVersion = "1.0.0",
+                    RawDeclaration = "Fixture-PackageTarget-1.0.0",
+                    Source = "manifest.json#/dependencies/1",
+                    Confidence = ModIdentityConfidence.Confirmed
+                },
+                new ModDependencyDeclaration
+                {
+                    Kind = ModDependencyKind.Required,
+                    TargetKind = ModDependencyTargetKind.Package,
+                    TargetPackageId = "package-target",
+                    TargetVersion = "2.0.0",
+                    RawDeclaration = "Fixture-PackageTarget-2.0.0",
+                    Source = "manifest.json#/dependencies/2",
                     Confidence = ModIdentityConfidence.Confirmed
                 },
                 Declaration(ModDependencyKind.GameVersion, "2.1.0", ">=3.0.0",
@@ -147,7 +169,20 @@ public sealed class ModDependencyCheckTests
                 result.TargetIdentifier == "package-target"
                 && result.RequiredVersion == "1.0.0"
                 && result.ActualVersion == "2.0.0"
+                && result.VersionConstraintKind == ModDependencyVersionConstraintKind.Exact
                 && result.Status == ModDependencyCheckStatus.VersionMismatch);
+            Assert.Contains(aRecord.Results, result =>
+                result.TargetIdentifier == "package-target"
+                && result.RequiredVersion == "1.0.0"
+                && result.ActualVersion == "2.0.0"
+                && result.VersionConstraintKind == ModDependencyVersionConstraintKind.Unknown
+                && result.Status == ModDependencyCheckStatus.Unknown);
+            Assert.Contains(aRecord.Results, result =>
+                result.TargetIdentifier == "package-target"
+                && result.RequiredVersion == "2.0.0"
+                && result.ActualVersion == "2.0.0"
+                && result.VersionConstraintKind == ModDependencyVersionConstraintKind.Unknown
+                && result.Status == ModDependencyCheckStatus.Satisfied);
             Assert.Contains(aRecord.Results, result =>
                 result.TargetIdentifier == "disabled-target"
                 && result.Status == ModDependencyCheckStatus.Disabled);
@@ -202,6 +237,24 @@ public sealed class ModDependencyCheckTests
                 aRecord.Results.Select(result => (result.Status, result.TargetIdentifier, result.Depth)),
                 restoredA.Results.Select(result => (result.Status, result.TargetIdentifier, result.Depth)));
             Assert.Empty(await service.GetResultsAsync(Guid.NewGuid()));
+            await using (var connection = new SqliteConnection($"Data Source={paths.DatabasePath}"))
+            {
+                await connection.OpenAsync();
+                await using var command = connection.CreateCommand();
+                command.CommandText = """
+                    UPDATE ModDependencyCheckResults
+                    SET ResultsJson = replace(ResultsJson, 'dependency-check-v2:', '')
+                    WHERE GameId = $gameId;
+                    """;
+                command.Parameters.AddWithValue("$gameId", game.Id.ToString("D"));
+                await command.ExecuteNonQueryAsync();
+            }
+            Assert.Empty(await service.GetResultsAsync(game.Id));
+            await service.CheckAsync(
+                game,
+                await repository.GetByGameAsync(game.Id),
+                new ModDeploymentVerificationResult { Issues = [], RequiredBackupPaths = [] });
+            Assert.NotEmpty(await service.GetResultsAsync(game.Id));
             var changedArchive = (await repository.GetByGameAsync(game.Id)).Single(mod => mod.Id == bId).ArchivePath!;
             await File.AppendAllTextAsync(changedArchive, "changed");
             Assert.Empty(await service.GetResultsAsync(game.Id));
@@ -528,6 +581,16 @@ public sealed class ModDependencyCheckTests
             return graph;
         }
 
+        public async Task<ModDependencyGraph> GetGraphForPlannedModsAsync(
+            Guid gameId,
+            IReadOnlyList<Mod> plannedMods,
+            CancellationToken cancellationToken = default)
+        {
+            var graph = await inner.GetGraphForPlannedModsAsync(gameId, plannedMods, cancellationToken);
+            await mutate();
+            return graph;
+        }
+
         public Task<ModDependencyGraphTraversal> GetDependenciesAsync(
             Guid gameId, Guid modId, bool includeIndirect = true, bool includeOptional = true,
             CancellationToken cancellationToken = default) =>
@@ -577,6 +640,188 @@ public sealed class ModDependencyCheckTests
                     new ModDeploymentVerificationResult { Issues = [], RequiredBackupPaths = [] });
 
             Assert.Empty(Assert.Single(records).Results);
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task EvaluatePlanned_UsesReplacementIdentityWithoutPersistingIt()
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            var paths = new AppDataPaths(root);
+            await new SqliteDatabaseInitializer(paths).InitializeAsync();
+            var game = new Game { Name = "Planned update fixture", InstallPath = root };
+            await new SqliteGameRepository(paths).UpsertAsync(game);
+            var repository = new SqliteModRepository(paths);
+            var persisted = CreateMod(game.Id, Guid.NewGuid(), "Source", "source", []);
+            await repository.UpsertAsync(persisted);
+
+            var replacementIdentity = persisted.Identity! with
+            {
+                Version = "2.0.0",
+                ContentSha256 = Convert.ToHexString(
+                    SHA256.HashData(Encoding.UTF8.GetBytes("updated-content"))).ToLowerInvariant(),
+                DependencyAnalysis = new ModDependencyAnalysis
+                {
+                    Status = ModDependencyAnalysisStatus.Succeeded,
+                    AnalyzedAt = DateTimeOffset.UtcNow,
+                    Declarations = [Declaration(ModDependencyKind.Required, "new-required-dependency")]
+                }
+            };
+            var planned = persisted with { Version = "2.0.0", Identity = replacementIdentity };
+            var service = new ModDependencyCheckService(
+                paths,
+                new ModDependencyGraphService(repository));
+
+            var records = await service.EvaluatePlannedAsync(game, [persisted], [planned]);
+
+            Assert.Contains(Assert.Single(records).Results, result =>
+                result.TargetIdentifier == "new-required-dependency"
+                && result.Status == ModDependencyCheckStatus.Missing);
+            var storedIdentity = Assert.Single(await repository.GetByGameAsync(game.Id)).Identity!;
+            Assert.Equal(persisted.Identity!.ContentSha256, storedIdentity.ContentSha256);
+            Assert.Empty(storedIdentity.DependencyAnalysis.Declarations);
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task EvaluatePlanned_RejectsGraphChangeDuringGraphRead()
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            var paths = new AppDataPaths(root);
+            await new SqliteDatabaseInitializer(paths).InitializeAsync();
+            var game = new Game { Name = "Graph race", InstallPath = root };
+            await new SqliteGameRepository(paths).UpsertAsync(game);
+            var repository = new SqliteModRepository(paths);
+            var mod = CreateMod(game.Id, Guid.NewGuid(), "Source", "source", []);
+            await repository.UpsertAsync(mod);
+            var graph = new MutatingGraphService(
+                new ModDependencyGraphService(repository),
+                async () =>
+                {
+                    await using var connection = new SqliteConnection(
+                        new SqliteConnectionStringBuilder { DataSource = paths.DatabasePath }.ToString());
+                    await connection.OpenAsync();
+                    await using var command = connection.CreateCommand();
+                    command.CommandText = """
+                        UPDATE ModDependencyGraphSources
+                        SET ContentSha256 = 'changed'
+                        WHERE GameId = $gameId AND SourceModId = $modId;
+                        """;
+                    command.Parameters.AddWithValue("$gameId", game.Id.ToString("D"));
+                    command.Parameters.AddWithValue("$modId", mod.Id.ToString("D"));
+                    Assert.Equal(1, await command.ExecuteNonQueryAsync());
+                });
+            var service = new ModDependencyCheckService(paths, graph);
+
+            await Assert.ThrowsAsync<InvalidOperationException>(
+                () => service.EvaluatePlannedAsync(game, [mod], [mod]));
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("new", true)]
+    [InlineData("existing", false)]
+    [InlineData("inferred", false)]
+    [InlineData("inactive-source", false)]
+    [InlineData("inactive-target", false)]
+    [InlineData("uncertain", false)]
+    [InlineData("ambiguous", false)]
+    [InlineData("incoming", true)]
+    [InlineData("bag", true)]
+    [InlineData("changed-snapshot", false)]
+    public async Task PlannedUpdate_DetectsOnlyNewConfirmedActiveDeclaredConflicts(
+        string scenario,
+        bool expectedBlock)
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            var paths = new AppDataPaths(root);
+            await new SqliteDatabaseInitializer(paths).InitializeAsync();
+            var game = new Game { Name = "Planned incompatibility", InstallPath = root };
+            await new SqliteGameRepository(paths).UpsertAsync(game);
+            var repository = new SqliteModRepository(paths);
+            var declaration = Declaration(ModDependencyKind.Incompatible, "target");
+            if (scenario == "inferred")
+                declaration = declaration with { Confidence = ModIdentityConfidence.Inferred };
+            var source = CreateMod(game.Id, Guid.NewGuid(), "Source", "source",
+                scenario is "existing" or "incoming" ? [declaration] : [],
+                status: scenario is "bag" or "inactive-source" ? "WYŁĄCZONY" : "AKTYWNY");
+            var target = CreateMod(game.Id, Guid.NewGuid(), "Target",
+                scenario == "incoming" ? "old-target" : "target", [],
+                status: scenario is "bag" or "inactive-target" ? "WYŁĄCZONY" : "AKTYWNY");
+            await repository.UpsertAsync(source);
+            await repository.UpsertAsync(target);
+            var persisted = new List<Mod> { source, target };
+            if (scenario == "ambiguous")
+            {
+                var duplicate = CreateMod(game.Id, Guid.NewGuid(), "Duplicate", "target", []);
+                await repository.UpsertAsync(duplicate);
+                persisted.Add(duplicate);
+            }
+
+            var before = persisted.Select(mod => scenario == "bag"
+                ? mod with { Status = "AKTYWNY" }
+                : mod).ToArray();
+            var after = before.Select(mod =>
+            {
+                if (scenario == "incoming" && mod.Id == target.Id)
+                    return mod with { Identity = mod.Identity! with { OriginalId = "target", Version = "2.0.0" } };
+                if (scenario != "incoming" && mod.Id == source.Id)
+                {
+                    return mod with
+                    {
+                        Identity = mod.Identity! with
+                        {
+                            Version = "2.0.0",
+                            DependencyAnalysis = mod.Identity.DependencyAnalysis with { Declarations = [declaration] }
+                        }
+                    };
+                }
+                return mod;
+            }).ToArray();
+            var service = new ModDependencyCheckService(paths, new ModDependencyGraphService(repository));
+            var beforeRecords = await service.EvaluatePlannedAsync(game, persisted, before);
+            var afterRecords = await service.EvaluatePlannedAsync(game, persisted, after);
+            if (scenario == "changed-snapshot")
+                afterRecords = afterRecords.Select(record => record with { Snapshot = "changed" }).ToArray();
+            var uncertain = scenario == "uncertain" ? new HashSet<Guid> { target.Id } : [];
+            var method = typeof(ModUpdateApplyService).GetMethod(
+                "HasNewConfirmedDeclaredConflict", BindingFlags.Static | BindingFlags.NonPublic)!;
+
+            if (scenario == "changed-snapshot")
+            {
+                var error = Assert.Throws<TargetInvocationException>(
+                    () => method.Invoke(null, [beforeRecords, afterRecords, after, uncertain]));
+                Assert.IsType<InvalidOperationException>(error.InnerException);
+            }
+            else
+            {
+                var blocked = Assert.IsType<bool>(method.Invoke(null, [beforeRecords, afterRecords, after, uncertain]));
+                Assert.Equal(expectedBlock, blocked);
+            }
+            Assert.Equal(source.Identity!.DependencyAnalysis.Declarations.Count,
+                (await repository.GetByGameAsync(game.Id)).Single(mod => mod.Id == source.Id)
+                    .Identity!.DependencyAnalysis.Declarations.Count);
         }
         finally
         {

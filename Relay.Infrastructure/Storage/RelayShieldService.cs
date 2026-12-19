@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Buffers.Binary;
 using System.Security.Cryptography;
@@ -14,18 +15,43 @@ namespace Relay.Infrastructure.Storage;
 public sealed class RelayShieldService : IRelayShieldService
 {
     private readonly AppDataPaths _paths;
-    private string? _cachedAntivirusSignatureVersion;
+    private readonly IDiagnosticsService? _diagnostics;
+    private readonly IOperationLogger? _logger;
     public event EventHandler<RelayShieldProgress>? ProgressChanged;
 
-    public RelayShieldService(AppDataPaths paths)
+    public RelayShieldService(
+        AppDataPaths paths,
+        IDiagnosticsService? diagnostics = null,
+        IOperationLogger? logger = null)
     {
         _paths = paths;
+        _diagnostics = diagnostics;
+        _logger = logger;
     }
 
-    public async Task<RelayShieldStatus> GetStatusAsync(CancellationToken cancellationToken = default)
+    public Task<RelayShieldStatus> GetStatusAsync(CancellationToken cancellationToken = default) =>
+        GetStatusCoreAsync(reportProgress: true, cancellationToken);
+
+    private async Task<RelayShieldStatus> GetStatusCoreAsync(
+        bool reportProgress,
+        CancellationToken cancellationToken)
     {
-        ReportProgress(5, "SHIELD", "Weryfikowanie Microsoft Defender.");
-        var mpCmdRun = FindMpCmdRun();
+        if (reportProgress)
+            ReportProgress(5, "SHIELD", "Weryfikowanie Microsoft Defender.");
+        string? mpCmdRun;
+        try
+        {
+            mpCmdRun = FindMpCmdRun();
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return new RelayShieldStatus
+            {
+                IsAvailable = false,
+                ErrorMessage = $"Nie można sprawdzić plików Microsoft Defender: {exception.Message}"
+            };
+        }
+
         if (mpCmdRun is null)
         {
             return new RelayShieldStatus
@@ -65,7 +91,6 @@ public sealed class RelayShieldService : IRelayShieldService
 
             using var document = JsonDocument.Parse(result.Output);
             var root = document.RootElement;
-            _cachedAntivirusSignatureVersion = ReadJsonString(root, "AntivirusSignatureVersion");
             return new RelayShieldStatus
             {
                 IsAvailable = true,
@@ -93,22 +118,31 @@ public sealed class RelayShieldService : IRelayShieldService
         }
     }
 
-    public async Task<RelayShieldScanResult> ScanAsync(
+    public Task<RelayShieldScanResult> ScanAsync(
         string path,
         CancellationToken cancellationToken = default,
         Guid? gameId = null,
-        Guid? modId = null)
+        Guid? modId = null) =>
+        DiagnosticsPerformanceTracker.MeasureAsync(
+            _diagnostics,
+            _logger,
+            "SHIELD",
+            "Scan",
+            null,
+            () => ScanCoreAsync(path, cancellationToken, gameId, modId),
+            cancellationToken,
+            gameIdOverride: gameId);
+
+    private async Task<RelayShieldScanResult> ScanCoreAsync(
+        string path,
+        CancellationToken cancellationToken,
+        Guid? gameId,
+        Guid? modId)
     {
         var isExtractedFolder = Directory.Exists(path)
             && Path.GetFullPath(path).Contains(
                 Path.Combine("Relay", "Shield"),
                 StringComparison.OrdinalIgnoreCase);
-        ReportProgress(
-            isExtractedFolder ? 65 : 30,
-            "SHIELD",
-            isExtractedFolder
-                ? "Microsoft Defender skanuje rozpakowaną zawartość."
-                : "Microsoft Defender skanuje oryginalne archiwum.");
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         if (!File.Exists(path) && !Directory.Exists(path))
         {
@@ -125,7 +159,14 @@ public sealed class RelayShieldService : IRelayShieldService
         var mpCmdRun = FindMpCmdRun()
             ?? throw new InvalidOperationException("Microsoft Defender MpCmdRun.exe nie jest dostępny.");
 
-        var signatureVersion = _cachedAntivirusSignatureVersion;
+        var signatureVersion = (await GetStatusCoreAsync(reportProgress: false, cancellationToken))
+            .AntivirusSignatureVersion;
+        ReportProgress(
+            isExtractedFolder ? 65 : 30,
+            "SHIELD",
+            isExtractedFolder
+                ? "Microsoft Defender skanuje rozpakowaną zawartość."
+                : "Microsoft Defender skanuje oryginalne archiwum.");
         ReportProgress(
             isExtractedFolder ? 68 : 32,
             "SHIELD",
@@ -375,7 +416,7 @@ public sealed class RelayShieldService : IRelayShieldService
             DataSource = _paths.ShieldDatabasePath,
             Mode = SqliteOpenMode.ReadWriteCreate
         };
-        var connection = new SqliteConnection(builder.ToString());
+        var connection = Relay.Infrastructure.Database.SqliteConnectionFactory.Create(builder.ToString());
         await connection.OpenAsync(cancellationToken);
         return connection;
     }
@@ -472,14 +513,7 @@ public sealed class RelayShieldService : IRelayShieldService
         var candidates = new List<string>();
         var programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
         var platformRoot = Path.Combine(programFiles, "Windows Defender", "Platform");
-        if (Directory.Exists(platformRoot))
-        {
-            foreach (var exe in Directory.EnumerateFiles(
-                         platformRoot, "MpCmdRun.exe", SearchOption.AllDirectories))
-            {
-                candidates.Add(exe);
-            }
-        }
+        candidates.AddRange(EnumerateDefenderPlatformCandidates(platformRoot));
 
         var defaultPath = Path.Combine(programFiles, "Windows Defender", "MpCmdRun.exe");
         if (File.Exists(defaultPath))
@@ -491,14 +525,7 @@ public sealed class RelayShieldService : IRelayShieldService
             "Microsoft",
             "Windows Defender",
             "Platform");
-        if (Directory.Exists(programDataPlatformRoot))
-        {
-            foreach (var exe in Directory.EnumerateFiles(
-                         programDataPlatformRoot, "MpCmdRun.exe", SearchOption.AllDirectories))
-            {
-                candidates.Add(exe);
-            }
-        }
+        candidates.AddRange(EnumerateDefenderPlatformCandidates(programDataPlatformRoot));
 
         return candidates
             .Distinct(StringComparer.OrdinalIgnoreCase)
@@ -511,6 +538,41 @@ public sealed class RelayShieldService : IRelayShieldService
             .OrderByDescending(item => item.Version)
             .Select(item => item.Path)
             .FirstOrDefault();
+    }
+
+    internal static IEnumerable<string> EnumerateDefenderPlatformCandidates(string platformRoot)
+    {
+        if (!Directory.Exists(platformRoot))
+            yield break;
+
+        foreach (var candidate in Directory.EnumerateFiles(platformRoot, "MpCmdRun.exe"))
+            yield return candidate;
+
+        foreach (var directory in Directory.EnumerateDirectories(platformRoot))
+        {
+            var name = Path.GetFileName(directory);
+            if (!string.Equals(name, "CurrentVersion", StringComparison.OrdinalIgnoreCase)
+                && !Version.TryParse(name.Split('-', 2)[0], out _))
+                continue;
+
+            var candidate = Path.Combine(directory, "MpCmdRun.exe");
+            FileAttributes attributes;
+            try
+            {
+                attributes = File.GetAttributes(candidate);
+            }
+            catch (FileNotFoundException)
+            {
+                continue;
+            }
+            catch (DirectoryNotFoundException)
+            {
+                continue;
+            }
+
+            if ((attributes & FileAttributes.Directory) == 0)
+                yield return candidate;
+        }
     }
 
     private static Version TryGetFileVersion(string path)
@@ -544,7 +606,7 @@ public sealed class RelayShieldService : IRelayShieldService
         return null;
     }
 
-    private static async Task<ProcessResult> RunProcessAsync(
+    private async Task<ProcessResult> RunProcessAsync(
         string executable,
         IReadOnlyList<string> arguments,
         CancellationToken cancellationToken)
@@ -586,8 +648,16 @@ public sealed class RelayShieldService : IRelayShieldService
                 if (!process.HasExited)
                     process.Kill(true);
             }
-            catch
+            catch (InvalidOperationException)
             {
+            }
+            catch (Win32Exception exception)
+            {
+                await LogProcessTerminationFailureAsync(exception);
+            }
+            catch (NotSupportedException exception)
+            {
+                await LogProcessTerminationFailureAsync(exception);
             }
             throw;
         }
@@ -596,6 +666,18 @@ public sealed class RelayShieldService : IRelayShieldService
             process.ExitCode,
             await outputTask,
             await errorTask);
+    }
+
+    private async Task LogProcessTerminationFailureAsync(Exception exception)
+    {
+        var message = $"Could not stop the Microsoft Defender scan process after cancellation: {exception.Message}";
+        if (_logger is null)
+        {
+            Trace.TraceError(message);
+            return;
+        }
+
+        await _logger.WriteAsync("WARN", message, CancellationToken.None);
     }
 
     private static string ParseScanStatus(int exitCode, string output)

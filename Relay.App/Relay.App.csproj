@@ -4,11 +4,13 @@
     <RootNamespace>Relay.App</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\relay-icon.ico</ApplicationIcon>
-    <Version>0.3.5</Version>
+    <AssemblyTitle>RELAY</AssemblyTitle>
+    <Product>RELAY</Product>
   </PropertyGroup>
   <ItemGroup>
-    <AvaloniaResource Include="Assets\GameIcons\*.png" />
     <AvaloniaResource Include="Assets\Backgrounds\*.png" />
+    <AvaloniaResource Include="Assets\bag-icon.png" />
+    <AvaloniaResource Include="Assets\mod-repair-icon.png" />
     <AvaloniaResource Include="Assets\relay-icon.png" />
     <PackageReference Include="Avalonia" Version="11.3.8" />
     <PackageReference Include="Avalonia.Desktop" Version="11.3.8" />

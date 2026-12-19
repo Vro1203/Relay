@@ -231,7 +231,7 @@ public sealed class ModShieldResults(AppDataPaths paths) : IModShieldResults
     private async Task<SqliteConnection> OpenAsync(CancellationToken cancellationToken)
     {
         paths.EnsureDirectories();
-        var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+        var connection = Relay.Infrastructure.Database.SqliteConnectionFactory.Create(new SqliteConnectionStringBuilder
         {
             DataSource = paths.ShieldDatabasePath,
             Mode = SqliteOpenMode.ReadWriteCreate

@@ -60,6 +60,45 @@ public sealed class ModLoadOrderService(
         CancellationToken cancellationToken = default) =>
         orderRepository.GetAsync(gameId, cancellationToken);
 
+    public async Task<ModLoadOrderRecord> EvaluatePlannedAsync(
+        Game game,
+        IReadOnlyList<Mod> plannedMods,
+        CancellationToken cancellationToken = default,
+        IReadOnlySet<Guid>? staleIdentityModIds = null)
+    {
+        ArgumentNullException.ThrowIfNull(game);
+        ArgumentNullException.ThrowIfNull(plannedMods);
+        if (game.Id == Guid.Empty)
+            throw new ArgumentException("Id gry nie może być pusty.", nameof(game));
+        if (plannedMods.Any(mod => mod.GameId != game.Id))
+            throw new InvalidOperationException("Docelowa konfiguracja zawiera mody innej gry.");
+
+        var persistedMods = await modsRepository.GetByGameAsync(game.Id, cancellationToken);
+        if (!PlannedModSetValidator.MatchesPersistedSnapshot(game.Id, persistedMods, plannedMods))
+        {
+            throw new InvalidOperationException("Dane modów zmieniły się przed planowanym SORT.");
+        }
+
+        var snapshot = await CaptureSnapshotAsync(game, persistedMods, cancellationToken);
+        var graph = await graphService.GetGraphForPlannedModsAsync(
+            game.Id,
+            plannedMods,
+            cancellationToken);
+        var result = await Task.Run(
+            () => Evaluate(
+                game,
+                plannedMods,
+                graph,
+                snapshot,
+                staleIdentityModIds,
+                cancellationToken),
+            cancellationToken);
+        var currentSnapshot = await CaptureSnapshotAsync(game, persistedMods, cancellationToken);
+        if (!string.Equals(snapshot, currentSnapshot, StringComparison.Ordinal))
+            throw new InvalidOperationException("Dane gry lub modów zmieniły się podczas planowanego SORT.");
+        return result;
+    }
+
     private static ModLoadOrderRecord Evaluate(
         Game game,
         IReadOnlyList<Mod> mods,

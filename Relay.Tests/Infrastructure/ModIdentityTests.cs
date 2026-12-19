@@ -490,8 +490,10 @@ public sealed class ModIdentityTests
         }
     }
 
-    [Fact]
-    public async Task AnalyzerUsesThunderstoreDependencyParserForUnityPackages()
+    [Theory]
+    [InlineData("UnityTeam-UnityPackage", "UnityTeam-UnityPackage")]
+    [InlineData("UnityPackage", null)]
+    public async Task AnalyzerUsesThunderstoreDependencyParserForUnityPackages(string packageName, string? declaringPackage)
     {
         var root = CreateTemporaryDirectory();
         try
@@ -500,7 +502,7 @@ public sealed class ModIdentityTests
             Directory.CreateDirectory(extracted);
             await File.WriteAllTextAsync(
                 Path.Combine(extracted, "manifest.json"),
-                """{"name":"UnityTeam-UnityPackage","version_number":"1.0.0","dependencies":["UnityTeam-Shared-2.0.0"]}""");
+                $$"""{"name":"{{packageName}}","version_number":"1.0.0","dependencies":["UnityTeam-Shared-2.0.0"]}""");
             var archive = CreateZipArchive(Path.Combine(root, "unity-package.zip"));
 
             var identity = await ModIdentityAnalyzer.AnalyzeAsync(
@@ -512,11 +514,56 @@ public sealed class ModIdentityTests
             var dependency = Assert.Single(identity.DependencyAnalysis.Declarations);
             Assert.Equal(ModDependencyAnalysisStatus.Succeeded, identity.DependencyAnalysis.Status);
             Assert.Equal(ModDependencyTargetKind.Package, dependency.TargetKind);
-            Assert.Equal("UnityTeam-UnityPackage", dependency.DeclaringPackageId);
+            Assert.Equal(declaringPackage, dependency.DeclaringPackageId);
             Assert.Null(dependency.DeclaringModId);
             Assert.Equal("UnityTeam-Shared", dependency.TargetPackageId);
             Assert.Null(dependency.TargetModId);
             Assert.Equal("2.0.0", dependency.TargetVersion);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task NamespacedThunderstoreManifestKeepsItsPackageIdentityAndDependency()
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            var extracted = Path.Combine(root, "extracted");
+            Directory.CreateDirectory(extracted);
+            await File.WriteAllTextAsync(
+                Path.Combine(extracted, "manifest.json"),
+                """
+                {
+                  "namespace": "xhayper",
+                  "name": "COTL_API",
+                  "version_number": "0.2.13",
+                  "dependencies": ["BepInEx-BepInExPack_CultOfTheLamb-5.4.21"],
+                  "website_url": "https://cotl-api.vercel.app/"
+                }
+                """);
+            var archive = CreateZipArchive(Path.Combine(root, "cotl-api.zip"));
+
+            var identity = await ModIdentityAnalyzer.AnalyzeAsync(
+                new Game { Name = "Cult of the Lamb", InstallPath = root, EngineName = "UN" },
+                Guid.NewGuid(),
+                archive,
+                extracted);
+
+            var dependency = Assert.Single(identity.DependencyAnalysis.Declarations);
+            Assert.Equal("xhayper-COTL_API", identity.OriginalId);
+            Assert.Equal("COTL_API", identity.Name);
+            Assert.Equal("0.2.13", identity.Version);
+            Assert.Equal("https://cotl-api.vercel.app/", identity.SourceOrigin);
+            Assert.Equal("UN", identity.Engine);
+            Assert.Equal(ModDependencyTargetKind.Package, dependency.TargetKind);
+            Assert.Equal("xhayper-COTL_API", dependency.DeclaringPackageId);
+            Assert.Null(dependency.DeclaringModId);
+            Assert.Equal("BepInEx-BepInExPack_CultOfTheLamb", dependency.TargetPackageId);
+            Assert.Equal("5.4.21", dependency.TargetVersion);
         }
         finally
         {
@@ -613,6 +660,74 @@ public sealed class ModIdentityTests
             await File.WriteAllTextAsync(archive, "changed content");
             File.SetLastWriteTimeUtc(archive, DateTime.UtcNow.AddMinutes(2));
             Assert.False(ModIdentityAnalyzer.IsCurrent(refreshed, mod with { Identity = refreshed }));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("archive")]
+    [InlineData("work")]
+    public async Task ContentFreshnessDetectsChangesWithUnchangedSizeAndTimestamp(string changedPart)
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            var work = Path.Combine(root, "_work");
+            Directory.CreateDirectory(work);
+            await File.WriteAllTextAsync(
+                Path.Combine(work, "manifest.json"),
+                """{"namespace":"Team","name":"Fixture","version_number":"1.0.0","dependencies":[]}""");
+            var payload = Path.Combine(work, "payload.dat");
+            await File.WriteAllTextAsync(payload, "original");
+            var archive = CreateZipArchive(Path.Combine(root, "fixture.zip"));
+            var game = new Game { Name = "Fixture", InstallPath = root, EngineName = "GE" };
+            var mod = new Mod { GameId = game.Id, Name = "Fixture", ArchivePath = archive };
+            var identity = await ModIdentityAnalyzer.AnalyzeAsync(game, mod.Id, archive, work);
+            mod = mod with { Identity = identity };
+            Assert.True(ModIdentityAnalyzer.IsCurrent(identity, mod));
+            Assert.True(await ModIdentityAnalyzer.IsContentCurrentAsync(mod, CancellationToken.None));
+
+            var path = changedPart == "archive" ? archive : payload;
+            var modified = await File.ReadAllBytesAsync(path);
+            var lastWrite = File.GetLastWriteTimeUtc(path);
+            modified[0] ^= 0x01;
+            await File.WriteAllBytesAsync(path, modified);
+            File.SetLastWriteTimeUtc(path, lastWrite);
+
+            Assert.True(ModIdentityAnalyzer.IsCurrent(identity, mod));
+            Assert.False(await ModIdentityAnalyzer.IsContentCurrentAsync(mod, CancellationToken.None));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ContentFreshnessRejectsWorkDirectoriesBeyondAnalysisLimit()
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            var work = Path.Combine(root, "_work");
+            Directory.CreateDirectory(work);
+            await File.WriteAllTextAsync(
+                Path.Combine(work, "manifest.json"),
+                """{"namespace":"Team","name":"Fixture","version_number":"1.0.0","dependencies":[]}""");
+            for (var index = 0; index < 511; index++)
+                await File.WriteAllTextAsync(Path.Combine(work, $"{index:D3}.dat"), "x");
+            var archive = CreateZipArchive(Path.Combine(root, "fixture.zip"));
+            var game = new Game { Name = "Fixture", InstallPath = root, EngineName = "GE" };
+            var mod = new Mod { GameId = game.Id, Name = "Fixture", ArchivePath = archive };
+            mod = mod with { Identity = await ModIdentityAnalyzer.AnalyzeAsync(game, mod.Id, archive, work) };
+            Assert.True(await ModIdentityAnalyzer.IsContentCurrentAsync(mod, CancellationToken.None));
+
+            await File.WriteAllTextAsync(Path.Combine(work, "extra.dat"), "x");
+
+            Assert.False(await ModIdentityAnalyzer.IsContentCurrentAsync(mod, CancellationToken.None));
         }
         finally
         {

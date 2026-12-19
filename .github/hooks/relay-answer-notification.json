@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "hooks": {
+    "agentStop": [
+      {
+        "type": "command",
+        "powershell": "powershell.exe -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -File '.github\\hooks\\relay-answer-notification.ps1'; exit $LASTEXITCODE",
+        "cwd": ".",
+        "timeoutSec": 10
+      }
+    ]
+  }
+}

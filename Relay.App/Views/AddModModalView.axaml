@@ -3,14 +3,18 @@
              xmlns:input="using:Avalonia.Input"
              xmlns:vm="using:Relay.App.ViewModels"
              x:Class="Relay.App.Views.AddModModalView"
-             x:DataType="vm:MainWindowViewModel">
+             x:DataType="vm:MainWindowViewModel"
+             input:KeyboardNavigation.TabNavigation="Cycle"
+             ClipToBounds="False">
   <ContentControl Classes="modal-surface">
     <StackPanel Spacing="15">
       <TextBlock Text="Dodaj moda" FontSize="22" FontWeight="SemiBold" />
       <TextBlock Text="{Binding SelectedGame.Name}" Classes="muted" FontSize="12" />
 
-      <Button Classes="drop-zone" Classes.drop-active="{Binding IsDropTargetActive}"
+      <Button x:Name="ModFilesButton" Classes="drop-zone" Classes.drop-active="{Binding IsDropTargetActive}"
               MaxWidth="380" HorizontalAlignment="Center"
+              Command="{Binding ChooseModFilesCommand}"
+              AutomationProperties.Name="Wybierz pliki moda lub przeciągnij je do podglądu"
               input:DragDrop.AllowDrop="True"
               input:DragDrop.DragOver="OnDragOver"
               input:DragDrop.DragLeave="OnDragLeave"
@@ -23,17 +27,22 @@
                     StrokeThickness="2" StrokeLineCap="Round" />
             </Canvas>
           </Border>
-          <TextBlock Text="Przeciągnij pliki lub foldery tutaj" FontWeight="SemiBold"
-                     HorizontalAlignment="Center" />
+          <TextBlock Text="Przeciągnij archiwum lub kliknij, aby wybrać pliki"
+                     FontWeight="SemiBold" HorizontalAlignment="Center"
+                     TextAlignment="Center" TextWrapping="Wrap" />
+          <TextBlock Text="Import i instalacja rozpoczną się dopiero po zatwierdzeniu."
+                     Classes="muted" FontSize="10" HorizontalAlignment="Center"
+                     TextAlignment="Center" TextWrapping="Wrap" MaxWidth="360" />
           <TextBlock Text="{Binding DropPreviewMessage}" Classes="muted" FontSize="10"
                      HorizontalAlignment="Center" TextWrapping="Wrap" MaxWidth="360" />
         </StackPanel>
       </Button>
 
       <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-        <TextBox Text="{Binding ModTargetPath, Mode=TwoWay}"
+        <TextBox Text="{Binding ModTargetPath, Mode=TwoWay}" AutomationProperties.Name="Folder docelowy moda"
                  Watermark="Folder docelowy Content/Paks/~mods" />
         <Button Grid.Column="1" Classes="dynamic-push neon-pill neon-orange compact"
+                AutomationProperties.Name="Wybierz folder docelowy moda"
                 Command="{Binding ChooseModTargetCommand}">
           <StackPanel Classes="neon-pill-content">
             <Path Classes="neon-pill-icon" Data="{StaticResource NeonIconFolder}" />
@@ -56,28 +65,32 @@
       </StackPanel>
 
       <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="10">
-        <Button Classes="dynamic-push neon-pill neon-red" Command="{Binding GoBackCommand}">
+        <Button Classes="dynamic-push neon-pill neon-red" AutomationProperties.Name="Wstecz"
+                Command="{Binding GoBackCommand}">
           <StackPanel Classes="neon-pill-content">
             <Path Classes="neon-pill-icon" Data="{StaticResource NeonIconBack}" />
             <TextBlock Text="WSTECZ" />
           </StackPanel>
         </Button>
-        <Button Classes="dynamic-push neon-pill neon-orange" Command="{Binding ChooseModFilesCommand}">
+        <Button Classes="dynamic-push neon-pill neon-orange" AutomationProperties.Name="Wybierz pliki"
+                Command="{Binding ChooseModFilesCommand}">
           <StackPanel Classes="neon-pill-content">
             <Path Classes="neon-pill-icon" Data="{StaticResource NeonIconFiles}" />
             <TextBlock Text="WYBIERZ PLIKI" />
           </StackPanel>
         </Button>
-        <Button Classes="dynamic-push neon-pill neon-orange" Command="{Binding ChooseModFolderCommand}">
+        <Button Classes="dynamic-push neon-pill neon-orange" AutomationProperties.Name="Wybierz folder"
+                Command="{Binding ChooseModFolderCommand}">
           <StackPanel Classes="neon-pill-content">
             <Path Classes="neon-pill-icon" Data="{StaticResource NeonIconFolder}" />
             <TextBlock Text="WYBIERZ FOLDER" />
           </StackPanel>
         </Button>
-        <Button Classes="dynamic-push neon-pill neon-orange" Command="{Binding ConfirmModImportCommand}">
+        <Button Classes="dynamic-push neon-pill neon-orange" AutomationProperties.Name="Zatwierdź i instaluj"
+                Command="{Binding ConfirmModImportCommand}">
           <StackPanel Classes="neon-pill-content">
             <Path Classes="neon-pill-icon" Data="{StaticResource NeonIconConfirm}" />
-            <TextBlock Text="ZATWIERDŹ" />
+            <TextBlock Text="ZATWIERDŹ I INSTALUJ" />
           </StackPanel>
         </Button>
       </StackPanel>

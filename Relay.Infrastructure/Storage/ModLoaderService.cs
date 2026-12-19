@@ -237,7 +237,8 @@ public sealed class ModLoaderService : IModLoaderService
         Mod mod,
         ModLoaderInstallPlan plan,
         IReadOnlyCollection<string> confirmedExistingFiles,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool installationConfirmed = false)
     {
         ArgumentNullException.ThrowIfNull(game);
         ArgumentNullException.ThrowIfNull(mod);
@@ -365,14 +366,17 @@ public sealed class ModLoaderService : IModLoaderService
             game.InstallPath,
             cancellationToken);
         var unapprovedConflicts = conflicts.Where(path => !approved.Contains(path)).ToArray();
-        if (unapprovedConflicts.Length > 0)
+        if (!installationConfirmed || unapprovedConflicts.Length > 0)
         {
             return new ModLoaderInstallResult
             {
                 IsInstalled = false,
-                RequiresFileReplacementConfirmation = true,
+                RequiresUserConfirmation = true,
+                RequiresFileReplacementConfirmation = unapprovedConflicts.Length > 0,
                 ExistingFiles = conflicts,
-                ErrorMessage = "Pakiet koliduje z istniejącymi plikami. Potwierdź dokładnie wymienione pliki, aby Relay wykonał ich kopie zapasowe przed zastąpieniem."
+                ErrorMessage = unapprovedConflicts.Length > 0
+                    ? "Pakiet koliduje z istniejącymi plikami. Potwierdź dokładnie wymienione pliki, aby Relay wykonał ich kopie zapasowe przed zastąpieniem."
+                    : "Pakiet loadera został pobrany i przeskanowany przez SHIELD. Potwierdź jego instalację."
             };
         }
 
@@ -406,6 +410,7 @@ public sealed class ModLoaderService : IModLoaderService
             return new ModLoaderInstallResult
             {
                 IsInstalled = false,
+                RequiresUserConfirmation = true,
                 RequiresFileReplacementConfirmation = true,
                 ExistingFiles = deployment.ExistingFiles,
                 Deployment = deployment,

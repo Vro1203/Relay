@@ -19,6 +19,7 @@ public sealed class ModCompatibilityService(IModCompatibilityRepository reposito
         IReadOnlyList<ModDependencyCheckRecord>? dependencyChecks,
         ModLoadOrderRecord? loadOrder,
         IReadOnlySet<Guid>? staleIdentityModIds = null,
+        ModConflictCheckRecord? conflictCheck = null,
         CancellationToken cancellationToken = default)
     {
         var record = await EvaluateAsync(
@@ -27,6 +28,7 @@ public sealed class ModCompatibilityService(IModCompatibilityRepository reposito
             dependencyChecks,
             loadOrder,
             staleIdentityModIds,
+            conflictCheck,
             cancellationToken);
         await repository.SaveAsync(game, mods, record, cancellationToken);
         return record;
@@ -38,6 +40,7 @@ public sealed class ModCompatibilityService(IModCompatibilityRepository reposito
         IReadOnlyList<ModDependencyCheckRecord>? dependencyChecks,
         ModLoadOrderRecord? loadOrder,
         IReadOnlySet<Guid>? staleIdentityModIds = null,
+        ModConflictCheckRecord? conflictCheck = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(game);
@@ -49,6 +52,7 @@ public sealed class ModCompatibilityService(IModCompatibilityRepository reposito
 
         var snapshot = await repository.CaptureSnapshotAsync(game, mods, cancellationToken);
         var activeMods = mods.Where(IsActive).ToArray();
+        var activeIds = activeMods.Select(mod => mod.Id).ToHashSet();
         var checkRecords = dependencyChecks ?? [];
         var checksByMod = checkRecords
             .GroupBy(record => record.SourceModId)
@@ -78,6 +82,21 @@ public sealed class ModCompatibilityService(IModCompatibilityRepository reposito
         var severeIssues = checksAreCurrent
             ? GetSevereIssues(activeMods, checksByMod)
             : [];
+        var confirmedConflictModIds = conflictCheck?.Findings
+            .Where(finding =>
+                finding.IsActiveConflict
+                && finding.State is ModConflictState.FileConflict
+                    or ModConflictState.DeclaredConflict)
+            .SelectMany(finding => finding.ModIds)
+            .Where(activeIds.Contains)
+            .ToHashSet() ?? [];
+        var potentialConflictModIds = conflictCheck?.Findings
+            .Where(finding =>
+                finding.IsActiveConflict
+                && finding.State == ModConflictState.PotentialConflict)
+            .SelectMany(finding => finding.ModIds)
+            .Where(activeIds.Contains)
+            .ToHashSet() ?? [];
 
         var positivelyVerified = 0;
         if (activeMods.Length > 0 && checksAreCurrent)
@@ -89,7 +108,8 @@ public sealed class ModCompatibilityService(IModCompatibilityRepository reposito
                     mod,
                     checksByMod,
                     predictedIds,
-                    staleIds))
+                    staleIds)
+                    && !confirmedConflictModIds.Contains(mod.Id))
                 {
                     positivelyVerified++;
                 }
@@ -103,20 +123,24 @@ public sealed class ModCompatibilityService(IModCompatibilityRepository reposito
             : Math.Min(99, (int)Math.Round(positivelyVerified * 100d / activeMods.Length, MidpointRounding.AwayFromZero));
         var state = !currentChecksAvailable || activeMods.Length == 0
             ? ModCompatibilityState.NoData
-            : severeIssues.Count > 0
+            : severeIssues.Count > 0 || confirmedConflictModIds.Count > 0
                 ? ModCompatibilityState.Incompatible
                 : fullyVerified
-                    ? ModCompatibilityState.Compatible
+                    ? potentialConflictModIds.Count > 0
+                        ? ModCompatibilityState.Warning
+                        : ModCompatibilityState.Compatible
                     : ModCompatibilityState.Warning;
         var status = state switch
         {
             ModCompatibilityState.Compatible => "Wszystkie aktywne mody zweryfikowane",
             ModCompatibilityState.Incompatible => "Wykryto poważną niezgodność",
-            ModCompatibilityState.Warning => GetWarningStatus(
-                activeMods,
-                checksByMod,
-                orderIsCurrent && orderCoversActiveMods,
-                loadOrder),
+            ModCompatibilityState.Warning => potentialConflictModIds.Count > 0
+                ? "Potencjalne konflikty WALKI wymagają ostrzeżenia"
+                : GetWarningStatus(
+                    activeMods,
+                    checksByMod,
+                    orderIsCurrent && orderCoversActiveMods,
+                    loadOrder),
             _ when activeMods.Length == 0 => "Brak aktywnych modów",
             _ => "BRAK DANYCH"
         };
@@ -136,7 +160,12 @@ public sealed class ModCompatibilityService(IModCompatibilityRepository reposito
                 ModCompatibilityState.Incompatible => IncompatibleColor,
                 _ => NoDataColor
             },
-            SevereIssueSignature = CreateSevereIssueSignature(severeIssues),
+            SevereIssueSignature = string.Join(
+                "|",
+                CreateSevereIssueSignature(severeIssues),
+                string.Join(
+                    ",",
+                    confirmedConflictModIds.Order().Select(id => id.ToString("D")))),
             Snapshot = snapshot,
             EvaluatedAt = DateTimeOffset.UtcNow
         };

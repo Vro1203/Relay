@@ -31,39 +31,7 @@ internal static class Program
 
         var services = serviceCollection.BuildServiceProvider();
 
-        var paths = services.GetRequiredService<Relay.Infrastructure.Storage.AppDataPaths>();
-        paths.EnsureDirectories();
-        var relayLibraryRoot = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "Relay");
-        Directory.CreateDirectory(relayLibraryRoot);
-
         return BuildAvaloniaApp(services).StartWithClassicDesktopLifetime(args);
-    }
-
-    private static async Task InitializeAsync(IServiceProvider services)
-    {
-        try
-        {
-            await services.GetRequiredService<IDatabaseInitializer>().InitializeAsync();
-            var viewModel = services.GetRequiredService<MainWindowViewModel>();
-            await viewModel.InitializeAsync();
-#if DEBUG
-            if (string.Equals(
-                    Environment.GetEnvironmentVariable("RELAY_TEST_OPEN_ADD_MODAL"),
-                    "1",
-                    StringComparison.Ordinal))
-            {
-                viewModel.OpenAddGameModalCommand.Execute(null);
-            }
-#endif
-        }
-        catch (Exception exception)
-        {
-            await services.GetRequiredService<IErrorHandler>()
-                .HandleAsync(exception, "Application startup");
-            throw;
-        }
     }
 
     private static AppBuilder BuildAvaloniaApp(IServiceProvider services) =>

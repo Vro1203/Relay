@@ -59,4 +59,62 @@ public sealed class SystemIntegrationTests
         Assert.True(operations.TryGetVerificationVersion(gameId, out var after));
         Assert.True(operations.IsVerificationVersionCurrent(gameId, after));
     }
+
+    [Fact]
+    public async Task GameOperations_UserPreemptsVerificationWithoutAllowingConcurrentWriters()
+    {
+        var operations = new GameOperationState();
+        var gameId = Guid.NewGuid();
+        Assert.True(operations.TryBeginVerification(gameId, default, out var verification));
+        using var background = verification!;
+        Assert.False(operations.TryBeginVerification(gameId, default, out _));
+        var waiting = Task.Delay(Timeout.InfiniteTimeSpan, background.CancellationToken);
+
+        Assert.True(operations.TryBeginOperation(gameId, out var operation));
+        using (operation)
+        {
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiting);
+            Assert.False(operations.IsVerificationVersionCurrent(gameId, background.Version));
+            Assert.False(operations.TryBeginOperation(gameId, out _));
+            Assert.False(operations.TryBeginVerification(gameId, default, out _));
+        }
+        background.Dispose();
+        using var cancellation = new CancellationTokenSource();
+        Assert.True(operations.TryBeginVerification(gameId, cancellation.Token, out var retry));
+        using (retry)
+        {
+            cancellation.Cancel();
+            Assert.True(retry!.CancellationToken.IsCancellationRequested);
+        }
+        Assert.True(operations.TryBeginVerification(gameId, default, out var afterCancellation));
+        afterCancellation!.Dispose();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void GameOperations_CancellationCallbackFailureDoesNotLeakWriterLease(bool tryBegin)
+    {
+        var operations = new GameOperationState();
+        var gameId = Guid.NewGuid();
+        Assert.True(operations.TryBeginVerification(gameId, default, out var verification));
+        using var background = verification!;
+        using var registration = background.CancellationToken.Register(() => throw new IOException("Cancellation fixture"));
+        Assert.Throws<AggregateException>(() =>
+        {
+            if (tryBegin)
+                operations.TryBeginOperation(gameId, out _);
+            else
+                operations.BeginOperation(gameId);
+        });
+        Assert.False(operations.IsOperationInProgress(gameId));
+        Assert.True(operations.TryBeginOperation(gameId, out var retry));
+        using (retry)
+        {
+            using (operations.BeginOperation(gameId))
+                Assert.True(operations.IsOperationInProgress(gameId));
+            Assert.True(operations.IsOperationInProgress(gameId));
+        }
+        Assert.False(operations.IsOperationInProgress(gameId));
+    }
 }

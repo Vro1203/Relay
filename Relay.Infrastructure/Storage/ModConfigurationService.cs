@@ -34,66 +34,94 @@ public sealed class ModConfigurationService(
         await gameLock.WaitAsync(cancellationToken);
         try
         {
-            if (gameOperations.IsOperationInProgress(gameId))
+            if (!gameOperations.TryBeginOperation(gameId, out var operation))
                 throw new InvalidOperationException("Nie można zapisać konfiguracji podczas innej operacji na tej grze.");
-            using var operation = gameOperations.BeginOperation(gameId);
-            var game = await GetGameAsync(gameId, cancellationToken)
-                ?? throw new KeyNotFoundException($"Nie znaleziono gry o identyfikatorze {gameId}.");
-            var gameMods = await mods.GetByGameAsync(gameId, cancellationToken);
-            var entries = new List<ModConfigurationEntry>(gameMods.Count);
-            foreach (var mod in gameMods)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                var archiveHash = !string.IsNullOrWhiteSpace(mod.ArchivePath) && File.Exists(mod.ArchivePath)
-                    ? await CalculateSha256Async(mod.ArchivePath, cancellationToken)
-                    : null;
-                entries.Add(new ModConfigurationEntry
-                {
-                    ModId = mod.Id,
-                    Version = mod.Version,
-                    IsActive = IsActive(mod),
-                    ArchiveSha256 = archiveHash
-                });
-            }
-
-            var snapshot = new ModConfigurationSnapshot
-            {
-                Id = Guid.NewGuid(),
-                GameId = game.Id,
-                CreatedAt = DateTimeOffset.UtcNow,
-                Mods = entries
-            };
-            var directory = GetGameDirectory(gameId);
-            Directory.CreateDirectory(directory);
-            var destination = GetSnapshotPath(gameId, snapshot.Id);
-            var temporary = destination + "." + Guid.NewGuid().ToString("N") + ".tmp";
-            try
-            {
-                await using (var stream = new FileStream(
-                                 temporary,
-                                 FileMode.CreateNew,
-                                 FileAccess.Write,
-                                 FileShare.None,
-                                 4096,
-                                 FileOptions.Asynchronous | FileOptions.WriteThrough))
-                {
-                    await JsonSerializer.SerializeAsync(stream, snapshot, JsonOptions, cancellationToken);
-                    await stream.FlushAsync(cancellationToken);
-                }
-                File.Move(temporary, destination);
-            }
-            finally
-            {
-                if (File.Exists(temporary))
-                    File.Delete(temporary);
-            }
-
-            return snapshot;
+            using var operationLease = operation;
+            return await SaveSnapshotAsync(gameId, cancellationToken);
         }
         finally
         {
             gameLock.Release();
         }
+    }
+
+    public async Task<ModConfigurationSnapshot> SaveWithinOperationAsync(
+        Guid gameId,
+        CancellationToken cancellationToken = default)
+    {
+        if (!gameOperations.IsOperationInProgress(gameId))
+            throw new InvalidOperationException("An active game operation is required to save its configuration snapshot.");
+
+        var gameLock = GameLocks.GetOrAdd(gameId, static _ => new SemaphoreSlim(1, 1));
+        await gameLock.WaitAsync(cancellationToken);
+        try
+        {
+            if (!gameOperations.IsOperationInProgress(gameId))
+                throw new InvalidOperationException("The game operation ended before its configuration snapshot was saved.");
+            return await SaveSnapshotAsync(gameId, cancellationToken);
+        }
+        finally
+        {
+            gameLock.Release();
+        }
+    }
+
+    private async Task<ModConfigurationSnapshot> SaveSnapshotAsync(
+        Guid gameId,
+        CancellationToken cancellationToken)
+    {
+        var game = await GetGameAsync(gameId, cancellationToken)
+            ?? throw new KeyNotFoundException($"Nie znaleziono gry o identyfikatorze {gameId}.");
+        var gameMods = await mods.GetByGameAsync(gameId, cancellationToken);
+        var entries = new List<ModConfigurationEntry>(gameMods.Count);
+        foreach (var mod in gameMods)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var archiveHash = !string.IsNullOrWhiteSpace(mod.ArchivePath) && File.Exists(mod.ArchivePath)
+                ? await CalculateSha256Async(mod.ArchivePath, cancellationToken)
+                : null;
+            entries.Add(new ModConfigurationEntry
+            {
+                ModId = mod.Id,
+                Version = mod.Version,
+                IsActive = IsActive(mod),
+                ArchiveSha256 = archiveHash
+            });
+        }
+
+        var snapshot = new ModConfigurationSnapshot
+        {
+            Id = Guid.NewGuid(),
+            GameId = game.Id,
+            CreatedAt = DateTimeOffset.UtcNow,
+            Mods = entries
+        };
+        var directory = GetGameDirectory(gameId);
+        Directory.CreateDirectory(directory);
+        var destination = GetSnapshotPath(gameId, snapshot.Id);
+        var temporary = destination + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            await using (var stream = new FileStream(
+                             temporary,
+                             FileMode.CreateNew,
+                             FileAccess.Write,
+                             FileShare.None,
+                             4096,
+                             FileOptions.Asynchronous | FileOptions.WriteThrough))
+            {
+                await JsonSerializer.SerializeAsync(stream, snapshot, JsonOptions, cancellationToken);
+                await stream.FlushAsync(cancellationToken);
+            }
+            File.Move(temporary, destination);
+        }
+        finally
+        {
+            if (File.Exists(temporary))
+                File.Delete(temporary);
+        }
+
+        return snapshot;
     }
 
     public async Task<IReadOnlyList<ModConfigurationSnapshot>> GetAllAsync(
@@ -144,10 +172,124 @@ public sealed class ModConfigurationService(
         }
     }
 
+    public async Task<ModConfigurationRestoreResult> RestoreWithinOperationAsync(
+        Guid gameId,
+        Guid snapshotId,
+        CancellationToken cancellationToken = default)
+    {
+        if (!gameOperations.IsOperationInProgress(gameId))
+            return Failed("An active game operation is required to restore its configuration snapshot.");
+
+        var gameLock = GameLocks.GetOrAdd(gameId, static _ => new SemaphoreSlim(1, 1));
+        await gameLock.WaitAsync(cancellationToken);
+        try
+        {
+            if (!gameOperations.IsOperationInProgress(gameId))
+                return Failed("The game operation ended before its configuration snapshot was restored.");
+            return await RestoreLockedAsync(gameId, snapshotId, cancellationToken, operationAlreadyHeld: true);
+        }
+        finally
+        {
+            gameLock.Release();
+        }
+    }
+
+    public async Task<ModConfigurationRestoreResult> ApplyAsync(
+        Guid gameId,
+        IReadOnlyDictionary<Guid, bool> desiredStates,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(desiredStates);
+        if (!gameOperations.TryBeginOperation(gameId, out var operation))
+            return Failed("Nie można przełączyć BAG-a podczas innej operacji na tej grze.");
+        using (operation)
+            return await ApplyWithinOperationAsync(gameId, desiredStates, cancellationToken);
+    }
+
+    public async Task<ModConfigurationRestoreResult> ApplyWithinOperationAsync(
+        Guid gameId,
+        IReadOnlyDictionary<Guid, bool> desiredStates,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(desiredStates);
+        if (!gameOperations.IsOperationInProgress(gameId))
+            return Failed("An active game operation is required to apply its configuration.");
+
+        var gameLock = GameLocks.GetOrAdd(gameId, static _ => new SemaphoreSlim(1, 1));
+        await gameLock.WaitAsync(cancellationToken);
+        try
+        {
+            if (!gameOperations.IsOperationInProgress(gameId))
+                return Failed("The game operation ended before its configuration was applied.");
+            var game = await GetGameAsync(gameId, cancellationToken);
+            if (game is null)
+                return Failed($"Nie znaleziono gry o identyfikatorze {gameId}.");
+            var gameMods = await mods.GetByGameAsync(gameId, cancellationToken);
+            var entries = new List<ModConfigurationEntry>(gameMods.Count);
+            foreach (var mod in gameMods)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var archiveHash = !string.IsNullOrWhiteSpace(mod.ArchivePath) && File.Exists(mod.ArchivePath)
+                    ? await CalculateSha256Async(mod.ArchivePath, cancellationToken)
+                    : null;
+                entries.Add(new ModConfigurationEntry
+                {
+                    ModId = mod.Id,
+                    Version = mod.Version,
+                    IsActive = desiredStates.TryGetValue(mod.Id, out var desired) && desired,
+                    ArchiveSha256 = archiveHash
+                });
+            }
+
+            var snapshot = new ModConfigurationSnapshot
+            {
+                Id = Guid.NewGuid(),
+                GameId = game.Id,
+                CreatedAt = DateTimeOffset.UtcNow,
+                Mods = entries
+            };
+            var directory = GetGameDirectory(gameId);
+            Directory.CreateDirectory(directory);
+            var destination = GetSnapshotPath(gameId, snapshot.Id);
+            var temporary = destination + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                await using (var stream = new FileStream(
+                                 temporary,
+                                 FileMode.CreateNew,
+                                 FileAccess.Write,
+                                 FileShare.None,
+                                 4096,
+                                 FileOptions.Asynchronous | FileOptions.WriteThrough))
+                {
+                    await JsonSerializer.SerializeAsync(stream, snapshot, JsonOptions, cancellationToken);
+                    await stream.FlushAsync(cancellationToken);
+                }
+                File.Move(temporary, destination);
+            }
+            finally
+            {
+                if (File.Exists(temporary))
+                    File.Delete(temporary);
+            }
+
+            return await RestoreLockedAsync(
+                gameId,
+                snapshot.Id,
+                cancellationToken,
+                operationAlreadyHeld: true);
+        }
+        finally
+        {
+            gameLock.Release();
+        }
+    }
+
     private async Task<ModConfigurationRestoreResult> RestoreLockedAsync(
         Guid gameId,
         Guid snapshotId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool operationAlreadyHeld = false)
     {
         var game = await GetGameAsync(gameId, cancellationToken);
         if (game is null)
@@ -157,8 +299,16 @@ public sealed class ModConfigurationService(
         if (safeScans is not null && await safeScans.HasPendingRecoveryAsync(gameId, cancellationToken))
             return Failed("Wyjaśnij odzyskiwanie Safe Scan przed przywróceniem konfiguracji.");
 
-        if (!gameOperations.TryBeginOperation(gameId, out var operation))
+        IDisposable? operation = null;
+        if (operationAlreadyHeld)
+        {
+            if (!gameOperations.IsOperationInProgress(gameId))
+                return Failed("Operacja gry zakończyła się przed przywróceniem konfiguracji.");
+        }
+        else if (!gameOperations.TryBeginOperation(gameId, out operation))
+        {
             return Failed("Nie można przywrócić konfiguracji podczas innej operacji na tej grze.");
+        }
         using var operationLease = operation;
 
         var snapshotPath = GetSnapshotPath(gameId, snapshotId);
@@ -492,7 +642,8 @@ public sealed class ModConfigurationService(
                 records,
                 loadOrder,
                 staleIdentityModIds,
-                cancellationToken);
+                conflictCheck: null,
+                cancellationToken: cancellationToken);
         }
     }
 

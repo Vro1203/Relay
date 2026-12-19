@@ -57,6 +57,12 @@ public sealed partial class ModCardViewModel(Mod mod) : ObservableObject
     [ObservableProperty]
     private double _focusOpacity = 1;
 
+    [ObservableProperty]
+    private bool _hasPreviousVersionToRestore;
+
+    [ObservableProperty]
+    private bool _isPreviousVersionRestoreRunning;
+
     public int OptionsZIndex => IsOptionsOpen ? 20 : 0;
     public string StatusKind => Status switch
     {
@@ -83,7 +89,13 @@ public sealed partial class ModCardViewModel(Mod mod) : ObservableObject
     public bool HasReadyIcon => StatusKind is "active" or "running";
     public bool HasRepairIcon => StatusKind is "disabled" or "error";
     public bool HasDownloadIcon => !HasReadyIcon && !HasRepairIcon;
-    public string StatusLabel => StatusKind switch
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(StatusLabel))]
+    private string? _activationBlock;
+
+    public void SetActivationBlock(string? reason) => ActivationBlock = reason;
+
+    public string StatusLabel => ActivationBlock ?? (StatusKind switch
     {
         "active" or "running" => "WSZYSTKO GRA",
         "inactive" => "NIEZAINSTALOWANY",
@@ -92,7 +104,7 @@ public sealed partial class ModCardViewModel(Mod mod) : ObservableObject
         "error" => "BŁĄD",
         "working" => "INSTALOWANIE",
         _ => Status
-    };
+    });
     public bool HasCompatibilityMessage =>
         ModType.StartsWith("BepInEx", StringComparison.OrdinalIgnoreCase)
         && !string.IsNullOrWhiteSpace(ErrorMessage);
@@ -109,6 +121,7 @@ public sealed partial class ModCardViewModel(Mod mod) : ObservableObject
 
     public void Update(Mod mod)
     {
+        ActivationBlock = null;
         Model = mod;
         Id = mod.Id;
         Name = mod.Name;

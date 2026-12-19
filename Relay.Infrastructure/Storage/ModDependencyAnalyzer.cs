@@ -335,12 +335,20 @@ internal static partial class ModDependencyAnalyzer
     {
         var namespaceName = ReadString(root, "namespace");
         var modName = ReadString(root, "name");
-        var declaringModId = !string.IsNullOrWhiteSpace(namespaceName)
+        var isThunderstorePackageManifest = !IsNestedGodotManifest(manifestPath)
+            && LooksLikeThunderstoreManifest(root);
+        var declaringModId = !isThunderstorePackageManifest
+            && !string.IsNullOrWhiteSpace(namespaceName)
             && !string.IsNullOrWhiteSpace(modName)
                 ? $"{namespaceName}-{modName}"
                 : null;
-        var isThunderstorePackageManifest = LooksLikeThunderstoreManifest(root);
-        var declaringPackageId = isThunderstorePackageManifest ? modName : null;
+        var declaringPackageId = isThunderstorePackageManifest
+            ? !string.IsNullOrWhiteSpace(namespaceName) && !string.IsNullOrWhiteSpace(modName)
+                ? $"{namespaceName}-{modName}"
+                : modName?.Contains('-', StringComparison.Ordinal) == true
+                    ? modName
+                    : null
+            : null;
 
         AddProperty(root, "dependencies", ModDependencyKind.Required, manifestPath,
             declaringModId, declaringPackageId, isThunderstorePackageManifest, state, cancellationToken);
@@ -750,7 +758,8 @@ internal static partial class ModDependencyAnalyzer
 
     private static bool LooksLikeGodotManifest(JsonElement root)
     {
-        if (TryGetProperty(root, "namespace", out _)
+        if (!LooksLikeThunderstoreManifest(root)
+            && TryGetProperty(root, "namespace", out _)
             && TryGetProperty(root, "name", out _))
             return true;
         return TryGetProperty(root, "extra", out var extra)
@@ -762,15 +771,11 @@ internal static partial class ModDependencyAnalyzer
     private static bool LooksLikeThunderstoreManifest(JsonElement root)
     {
         var name = ReadString(root, "name");
-        if (TryGetProperty(root, "namespace", out _)
-            || ReadString(root, "version_number") is null
+        if (ReadString(root, "version_number") is null
             || name is null)
             return false;
 
-        var separator = name.IndexOf('-');
-        return separator > 0
-            && separator < name.Length - 1
-            && (TryGetProperty(root, "dependencies", out _)
+        return (TryGetProperty(root, "dependencies", out _)
                 || TryGetProperty(root, "website_url", out _)
                 || TryGetProperty(root, "websiteUrl", out _));
     }

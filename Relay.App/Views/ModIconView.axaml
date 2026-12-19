@@ -1,0 +1,78 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Relay.App.ViewModels"
+             x:Class="Relay.App.Views.ModIconView"
+             x:DataType="vm:ModCardViewModel"
+             IsHitTestVisible="False">
+  <Viewbox Stretch="Uniform">
+    <Border Classes="game-icon-glow" Width="52" Height="52" CornerRadius="9"
+            Background="#211B16" ClipToBounds="False">
+      <Grid>
+        <Border Margin="1" CornerRadius="8" BorderBrush="#A96E4A" BorderThickness="1"
+                IsVisible="{Binding !HasRepairIcon}">
+          <Border.Background>
+            <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,100%">
+              <GradientStop Color="#705044" Offset="0" />
+              <GradientStop Color="#181110" Offset="0.3" />
+              <GradientStop Color="#080707" Offset="0.7" />
+              <GradientStop Color="#6C2A0B" Offset="1" />
+            </LinearGradientBrush>
+          </Border.Background>
+        </Border>
+        <Viewbox Width="46" Height="46" HorizontalAlignment="Center" VerticalAlignment="Center"
+                 IsVisible="{Binding HasReadyIcon}">
+          <Canvas Width="100" Height="100">
+            <Canvas.RenderTransform>
+              <TranslateTransform X="0.5" Y="-0.5" />
+            </Canvas.RenderTransform>
+            <Path Data="M26,15 L64,15 L81,32 L81,79 Q81,86 74,86 L26,86 Q18,86 18,78 L18,23 Q18,15 26,15 Z"
+                  Stroke="#D37A44" StrokeThickness="1.8" StrokeJoin="Round">
+              <Path.Fill>
+                <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,100%">
+                  <GradientStop Color="#8A756D" Offset="0" />
+                  <GradientStop Color="#251815" Offset="0.35" />
+                  <GradientStop Color="#110D0C" Offset="0.7" />
+                  <GradientStop Color="#853108" Offset="1" />
+                </LinearGradientBrush>
+              </Path.Fill>
+            </Path>
+            <Path Data="M64,15 L64,32 L81,32 Z" Fill="#B84307" Stroke="#FF8A1B" StrokeThickness="1.5" />
+            <Path Data="M40,39 L32,47 L40,54 M59,39 L67,47 L59,54 M54,34 L45,59"
+                  Stroke="#FF8B0A" StrokeThickness="4" StrokeLineCap="Round" StrokeJoin="Round" />
+            <Path Data="M31,65 L68,65 M35,72 L64,72 M39.5,79 L59.5,79"
+                  Stroke="#C7794D" StrokeThickness="3" StrokeLineCap="Round" />
+          </Canvas>
+        </Viewbox>
+        <Viewbox Width="46" Height="46" HorizontalAlignment="Center" VerticalAlignment="Center"
+                 IsVisible="{Binding HasDownloadIcon}">
+          <Canvas Width="100" Height="100">
+            <Canvas.RenderTransform>
+              <TranslateTransform Y="-1" />
+            </Canvas.RenderTransform>
+            <Path Data="M20,54 L50,44 L80,54 L80,78 L50,90 L20,78 Z"
+                  Stroke="#EB873F" StrokeThickness="1.5" StrokeJoin="Round">
+              <Path.Fill>
+                <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,100%">
+                  <GradientStop Color="#4A3330" Offset="0" />
+                  <GradientStop Color="#21110E" Offset="0.5" />
+                  <GradientStop Color="#E45B06" Offset="1" />
+                </LinearGradientBrush>
+              </Path.Fill>
+            </Path>
+            <Path Data="M50,65 L50,90 L80,78 L80,54 Z" Fill="#B03A06" Stroke="#FF7A0A" StrokeThickness="1.4" />
+            <Path Data="M20,54 L50,65 L39,72 L11,62 Z M80,54 L50,65 L61,72 L89,62 Z"
+                  Fill="#70534C" Stroke="#D99671" StrokeThickness="1.6" StrokeJoin="Round" />
+            <Path Data="M45,12 L55,12 L55,29 L63,29 L50,43 L37,29 L45,29 Z"
+                  Fill="#FF850A" Stroke="#FFAC4D" StrokeThickness="1.4" StrokeJoin="Round" />
+            <Path Data="M50,67 L50,89" Stroke="#FF9D20" StrokeThickness="2" />
+          </Canvas>
+        </Viewbox>
+        <Border CornerRadius="9" IsVisible="{Binding HasRepairIcon}">
+          <Border.Background>
+            <ImageBrush Source="avares://Relay.App/Assets/mod-repair-icon.png" Stretch="UniformToFill" />
+          </Border.Background>
+        </Border>
+      </Grid>
+    </Border>
+  </Viewbox>
+</UserControl>

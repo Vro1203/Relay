@@ -43,4 +43,13 @@ public sealed partial class ModLibraryView : UserControl
             viewModel.CloseModOptions(mod);
         }
     }
+
+    private void OnBagOptionsClosed(object? sender, EventArgs e)
+    {
+        if (sender is Popup { DataContext: BagCardViewModel bag } &&
+            DataContext is MainWindowViewModel viewModel)
+        {
+            viewModel.CloseBagOptions(bag);
+        }
+    }
 }

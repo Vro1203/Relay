@@ -13,6 +13,44 @@ namespace Relay.Tests.Infrastructure;
 public sealed class ModDependencyGraphTests
 {
     [Fact]
+    public async Task VerifiedManifestPackageAliasResolvesManualAdditionWithoutChangingPluginOrRelayIds()
+    {
+        var root = CreateTemporaryDirectory();
+        try
+        {
+            var (game, repository) = await CreateRepositoryAsync(root);
+            var source = CreateMod(game.Id, Guid.NewGuid(), "Source", "Source",
+                [PackageDeclaration("Team-Library", "1.0.0", "manifest.json#/dependencies/0")]);
+            var library = CreateMod(game.Id, Guid.NewGuid(), "Library", "Library", []);
+            await repository.UpsertAsync(source);
+            await repository.UpsertAsync(library);
+            var service = new ModDependencyGraphService(repository);
+            Assert.Null(Assert.Single((await service.GetGraphAsync(game.Id)).Edges).TargetRelayModId);
+            Assert.True(await repository.SaveVerifiedSourceAsync(new ModConnectSource
+            {
+                ModId = library.Id, GameId = game.Id,
+                Platform = ConnectPlatform.Thunderstore, PlatformGameId = "fixture",
+                PackageId = "Team-Library", PlatformModId = "Team-Library",
+                Status = ConnectSourceStatus.Confirmed, RecognitionMethod = ConnectRecognitionMethod.PlatformApi,
+                LastVerifiedAt = DateTimeOffset.UtcNow,
+                Evidence = [new ConnectSourceEvidence
+                {
+                    Kind = "ThunderstoreArchiveManifest", Value = "Team-Library-1.0.0",
+                    Confidence = ModIdentityConfidence.Confirmed
+                }]
+            }));
+            Assert.Equal(library.Id, Assert.Single((await service.GetGraphAsync(game.Id)).Edges).TargetRelayModId);
+            Assert.Equal("Library", (await repository.GetByGameAsync(game.Id)).Single(mod => mod.Id == library.Id).Identity!.OriginalId);
+            await repository.UpsertAsync(library with { Identity = library.Identity! with { Version = "2.0.0" } });
+            Assert.Null(Assert.Single((await service.GetGraphAsync(game.Id)).Edges).TargetRelayModId);
+        }
+        finally
+        {
+            DeleteTemporaryDirectory(root);
+        }
+    }
+
+    [Fact]
     public async Task Graph_TraversesDirectIndirectOptionalAndSharedDependenciesAndFindsCycles()
     {
         var root = CreateTemporaryDirectory();

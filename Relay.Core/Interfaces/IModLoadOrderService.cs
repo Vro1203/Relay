@@ -12,4 +12,10 @@ public interface IModLoadOrderService
     Task<ModLoadOrderRecord?> GetAsync(
         Guid gameId,
         CancellationToken cancellationToken = default);
+
+    Task<ModLoadOrderRecord> EvaluatePlannedAsync(
+        Game game,
+        IReadOnlyList<Mod> plannedMods,
+        CancellationToken cancellationToken = default,
+        IReadOnlySet<Guid>? staleIdentityModIds = null);
 }

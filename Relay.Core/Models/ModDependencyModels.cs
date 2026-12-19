@@ -165,6 +165,7 @@ public sealed record ModDependencyGraphSnapshot
     public IReadOnlyList<Mod> Mods { get; init; } = [];
     public IReadOnlyList<ModDependencyGraphSource> Sources { get; init; } = [];
     public IReadOnlyList<ModDependencyGraphDeclaration> Declarations { get; init; } = [];
+    public IReadOnlyList<ModConnectSource> ConnectSources { get; init; } = [];
 }
 
 public sealed record ModDependencyGraph

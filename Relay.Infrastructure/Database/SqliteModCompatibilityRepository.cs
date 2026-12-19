@@ -110,7 +110,7 @@ public sealed class SqliteModCompatibilityRepository(AppDataPaths paths) : IModC
     private async Task<SqliteConnection> OpenAsync(CancellationToken cancellationToken)
     {
         paths.EnsureDirectories();
-        var connection = new SqliteConnection(ConnectionString);
+        var connection = Relay.Infrastructure.Database.SqliteConnectionFactory.Create(ConnectionString);
         try
         {
             await connection.OpenAsync(cancellationToken);

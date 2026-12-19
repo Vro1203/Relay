@@ -29,7 +29,7 @@ public static class DynamicPush
     private sealed class PressState : IDisposable
     {
         private readonly Button _button;
-        private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(250) };
+        private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(120) };
 
         public PressState(Button button)
         {

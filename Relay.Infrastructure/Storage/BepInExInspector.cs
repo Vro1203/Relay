@@ -251,7 +251,10 @@ internal static class BepInExInspector
             if (bepinexIndex >= 0)
                 continue;
 
-            var destination = Path.Combine("BepInEx", "plugins", relativePath);
+            var destination = Path.Combine(
+                "BepInEx",
+                "plugins",
+                RemoveLeadingPluginsDirectory(relativePath));
             deployableFiles[destination] = source;
             detectedKinds.Add("Plugin");
         }
@@ -262,6 +265,11 @@ internal static class BepInExInspector
                 && targetPath.StartsWith("BepInEx", StringComparison.OrdinalIgnoreCase)
                 ? targetPath
                 : Path.Combine("BepInEx", "plugins");
+            var targetIsPluginDirectory = manifestTarget
+                .Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar],
+                    StringSplitOptions.RemoveEmptyEntries)
+                .TakeLast(2)
+                .SequenceEqual(["BepInEx", "plugins"], StringComparer.OrdinalIgnoreCase);
             foreach (var source in files.Where(path =>
                          Path.GetExtension(path).Equals(".dll", StringComparison.OrdinalIgnoreCase)))
             {
@@ -273,7 +281,11 @@ internal static class BepInExInspector
                     continue;
 
                 deployableFiles.TryAdd(
-                    Path.Combine(manifestTarget, relativePath),
+                    Path.Combine(
+                        manifestTarget,
+                        targetIsPluginDirectory
+                            ? RemoveLeadingPluginsDirectory(relativePath)
+                            : relativePath),
                     source);
                 detectedKinds.Add("Plugin");
             }
@@ -357,6 +369,17 @@ internal static class BepInExInspector
             architectures.Length == 1 ? architectures[0] : architectures.Length > 1 ? "x86/x64" : null,
             deployableFiles.Select(pair => new BepInExArchiveFile(pair.Value, pair.Key)).ToArray(),
             metadataError);
+    }
+
+    private static string RemoveLeadingPluginsDirectory(string relativePath)
+    {
+        var segments = relativePath.Split(
+            [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar],
+            StringSplitOptions.RemoveEmptyEntries);
+        return segments.Length > 1
+            && segments[0].Equals("plugins", StringComparison.OrdinalIgnoreCase)
+                ? Path.Combine(segments[1..])
+                : relativePath;
     }
 
     public static string? GetCompatibilityError(

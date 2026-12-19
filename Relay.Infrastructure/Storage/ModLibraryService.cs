@@ -1,5 +1,6 @@
 using Relay.Core.Interfaces;
 using Relay.Core.Models;
+using Relay.Infrastructure.Database;
 using Relay.Infrastructure.Logging;
 using SharpCompress.Archives;
 using SharpCompress.Archives.Rar;
@@ -11,6 +12,7 @@ using System.Text;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Collections.Concurrent;
 using Microsoft.Data.Sqlite;
 using Microsoft.Win32.SafeHandles;
 
@@ -18,6 +20,9 @@ namespace Relay.Infrastructure.Storage;
 
 public sealed class ModLibraryService : IModLibraryService
 {
+    private static readonly HashSet<string> UnrealDeploymentExtensions =
+        new([".pak", ".ucas", ".utoc", ".sig"], StringComparer.OrdinalIgnoreCase);
+
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern bool CreateHardLinkW(
         string lpFileName,
@@ -62,9 +67,13 @@ public sealed class ModLibraryService : IModLibraryService
     private readonly IGameOperationState? _gameOperations;
     private readonly IRunningGameDetector _runningGameDetector;
     private readonly IModRepository? _modRepository;
+    private readonly IModInstallTransactionCommitter? _installTransactionCommitter;
     private readonly IGameEngineDetector? _engineDetector;
     private readonly IModShieldResults _shieldResults;
     private readonly IOperationLogger _logger;
+    private readonly IConnectService? _connectService;
+    private readonly IDiagnosticsService? _diagnostics;
+    private readonly ConcurrentDictionary<Guid, SemaphoreSlim> _archiveImportLocks = new();
 
     public ModLibraryService(
         AppDataPaths? paths = null,
@@ -77,7 +86,10 @@ public sealed class ModLibraryService : IModLibraryService
         IModRepository? modRepository = null,
         IGameEngineDetector? engineDetector = null,
         IModShieldResults? shieldResults = null,
-        IOperationLogger? logger = null)
+        IOperationLogger? logger = null,
+        IConnectService? connectService = null,
+        IDiagnosticsService? diagnostics = null,
+        IModInstallTransactionCommitter? installTransactionCommitter = null)
     {
         _paths = paths ?? new AppDataPaths();
         _warehouse = warehouse ?? new ModWarehouseService(_paths);
@@ -87,9 +99,13 @@ public sealed class ModLibraryService : IModLibraryService
         _gameOperations = gameOperations;
         _runningGameDetector = runningGameDetector ?? new RunningGameDetector();
         _modRepository = modRepository;
+        _installTransactionCommitter = installTransactionCommitter
+            ?? modRepository as IModInstallTransactionCommitter;
         _engineDetector = engineDetector;
         _shieldResults = shieldResults ?? new ModShieldResults(_paths);
         _logger = logger ?? new FileOperationLogger(_paths);
+        _connectService = connectService;
+        _diagnostics = diagnostics;
     }
 
     private sealed record GodotArchiveMetadata(bool IsGodotMod, bool HasModsUnpacked, string ManifestPath);
@@ -114,6 +130,17 @@ public sealed class ModLibraryService : IModLibraryService
         string StagingPath,
         IReadOnlyList<string> CreatedDirectories);
 
+    private sealed class TemporaryDirectory(string path, IOperationLogger logger) : IAsyncDisposable
+    {
+        public string DirectoryPath { get; } = path;
+
+        public ValueTask DisposeAsync() =>
+            new(TemporaryPathCleanup.DeleteDirectoryAsync(
+                DirectoryPath,
+                "mod import staging directory",
+                logger));
+    }
+
     public Task<ModImportResult> ImportAsync(
         Guid gameId,
         string gameName,
@@ -131,14 +158,68 @@ public sealed class ModLibraryService : IModLibraryService
         CancellationToken cancellationToken = default) =>
         ImportCoreAsync(gameId, gameName, installPath, archivePath, modId, true, cancellationToken);
 
-    private async Task<ModImportResult> ImportCoreAsync(
+    public Task<ModImportResult> PrepareUpdateArchiveAsync(
+        Game game,
+        Mod existingMod,
+        string archivePath,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(game);
+        ArgumentNullException.ThrowIfNull(existingMod);
+        if (existingMod.GameId != game.Id)
+            throw new InvalidOperationException("Aktualizowany mod nie należy do wybranej gry.");
+        return ImportCoreAsync(
+            game.Id,
+            game.Name,
+            game.InstallPath,
+            archivePath,
+            existingMod.Id,
+            false,
+            cancellationToken,
+            existingMod,
+            stageUpdateWorkDirectory: true);
+    }
+
+    private Task<ModImportResult> ImportCoreAsync(
         Guid gameId,
         string gameName,
         string installPath,
         string archivePath,
         Guid? requestedModId,
         bool isLoaderPackage,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Mod? existingMod = null,
+        bool stageUpdateWorkDirectory = false) =>
+        DiagnosticsPerformanceTracker.MeasureAsync(
+            _diagnostics,
+            _logger,
+            "FAST INSTALL",
+            stageUpdateWorkDirectory ? "PrepareUpdateArchive" : isLoaderPackage ? "LoaderImport" : "ImportAndAnalyze",
+            null,
+            () => ImportCoreWorkAsync(
+                gameId,
+                gameName,
+                installPath,
+                archivePath,
+                requestedModId,
+                isLoaderPackage,
+                cancellationToken,
+                existingMod,
+                stageUpdateWorkDirectory),
+            cancellationToken,
+            gameIdOverride: gameId,
+            gameNameOverride: gameName);
+
+    private async Task<ModImportResult> ImportCoreWorkAsync(
+        Guid gameId,
+        string gameName,
+        string installPath,
+        string archivePath,
+        Guid? requestedModId,
+        bool isLoaderPackage,
+        CancellationToken cancellationToken,
+        Mod? existingMod = null,
+        bool stageUpdateWorkDirectory = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(gameName);
         ArgumentException.ThrowIfNullOrWhiteSpace(installPath);
@@ -146,6 +227,118 @@ public sealed class ModLibraryService : IModLibraryService
         if (!File.Exists(archivePath))
             throw new FileNotFoundException("Nie znaleziono archiwum moda.", archivePath);
 
+        if (requestedModId.HasValue || isLoaderPackage || existingMod is not null || stageUpdateWorkDirectory)
+        {
+            return await ImportCoreLockedAsync(
+                gameId, gameName, installPath, archivePath, requestedModId, isLoaderPackage,
+                cancellationToken, existingMod, stageUpdateWorkDirectory);
+        }
+
+        var importLock = _archiveImportLocks.GetOrAdd(gameId, _ => new SemaphoreSlim(1, 1));
+        await importLock.WaitAsync(cancellationToken);
+        try
+        {
+            var duplicate = await FindExistingArchiveAsync(gameId, archivePath, cancellationToken);
+            if (duplicate is not null)
+                return CreateExistingImportResult(duplicate);
+
+            var imported = await ImportCoreLockedAsync(
+                gameId, gameName, installPath, archivePath, requestedModId, isLoaderPackage,
+                cancellationToken, existingMod, stageUpdateWorkDirectory);
+            if (_modRepository is not null)
+            {
+                await _modRepository.UpsertAsync(new Mod
+                {
+                    Id = imported.ModId,
+                    GameId = gameId,
+                    Name = imported.Name,
+                    ArchivePath = imported.ArchivePath,
+                    ArchiveSize = imported.ArchiveSize,
+                    Format = imported.Format,
+                    ModType = imported.ModType,
+                    ErrorMessage = imported.CompatibilityMessage,
+                    Status = imported.Status,
+                    Identity = imported.Identity
+                }, cancellationToken);
+            }
+            return imported;
+        }
+        finally
+        {
+            importLock.Release();
+        }
+    }
+
+    private async Task<Mod?> FindExistingArchiveAsync(
+        Guid gameId,
+        string archivePath,
+        CancellationToken cancellationToken)
+    {
+        if (_modRepository is null)
+            return null;
+
+        var archiveHash = await RelayShieldService.CalculateTargetHashAsync(archivePath, cancellationToken);
+        var fullArchivePath = Path.GetFullPath(archivePath);
+        foreach (var existing in await _modRepository.GetByGameAsync(gameId, cancellationToken))
+        {
+            if (string.IsNullOrWhiteSpace(existing.ArchivePath) || !File.Exists(existing.ArchivePath))
+                continue;
+
+            var samePath = string.Equals(
+                Path.GetFullPath(existing.ArchivePath),
+                fullArchivePath,
+                StringComparison.OrdinalIgnoreCase);
+            if (!samePath
+                && !string.Equals(
+                    existing.Identity?.ArchiveSha256,
+                    archiveHash,
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var storedHash = await RelayShieldService.CalculateTargetHashAsync(
+                existing.ArchivePath,
+                cancellationToken);
+            if (string.Equals(storedHash, archiveHash, StringComparison.OrdinalIgnoreCase))
+                return existing;
+        }
+
+        return null;
+    }
+
+    private static ModImportResult CreateExistingImportResult(Mod existing) =>
+        new()
+        {
+            ModId = existing.Id,
+            IsAlreadyInLibrary = true,
+            ExistingMod = existing,
+            Name = existing.Name,
+            ArchivePath = existing.ArchivePath ?? string.Empty,
+            ArchiveSize = existing.ArchiveSize,
+            Format = existing.Format,
+            ModType = existing.ModType,
+            Status = existing.Status,
+            CopiedFiles = [],
+            BackupFiles = [],
+            Identity = existing.Identity,
+            CompatibilityMessage = existing.ErrorMessage
+        };
+
+    private async Task<ModImportResult> ImportCoreLockedAsync(
+        Guid gameId,
+        string gameName,
+        string installPath,
+        string archivePath,
+        Guid? requestedModId,
+        bool isLoaderPackage,
+        CancellationToken cancellationToken,
+        Mod? existingMod = null,
+        bool stageUpdateWorkDirectory = false)
+    {
+        using var updateArchiveLease = stageUpdateWorkDirectory
+            ? File.OpenHandle(archivePath, FileMode.Open, FileAccess.Read, FileShare.Read)
+            : null;
         using var operation = _gameOperations?.BeginOperation(gameId);
         cancellationToken.ThrowIfCancellationRequested();
         var shieldStatus = await _relayShield.GetStatusAsync(cancellationToken);
@@ -158,6 +351,21 @@ public sealed class ModLibraryService : IModLibraryService
         }
 
         var modId = requestedModId ?? Guid.NewGuid();
+        var archiveName = Path.GetFileName(archivePath);
+        var modName = existingMod?.Name ?? Path.GetFileNameWithoutExtension(archiveName);
+        var game = (await ResolveGameAsync(gameId, installPath, cancellationToken)) with
+        {
+            Name = gameName
+        };
+        var mod = existingMod ?? new Mod
+        {
+            Id = modId,
+            GameId = gameId,
+            Name = modName,
+            ArchiveSize = new FileInfo(archivePath).Length,
+            Format = Path.GetExtension(archiveName).TrimStart('.').ToUpperInvariant(),
+            Status = "NIEZAINSTALOWANY"
+        };
         var archiveScan = await _relayShield.ScanAsync(archivePath, cancellationToken, gameId, modId);
         if (!IsConfirmedClean(archiveScan))
         {
@@ -172,54 +380,68 @@ public sealed class ModLibraryService : IModLibraryService
             throw new InvalidOperationException(
                 BuildShieldBlockMessage("archiwum", archiveScan));
         }
+        if (stageUpdateWorkDirectory)
+        {
+            var scannedArchiveHash = await RelayShieldService.CalculateTargetHashAsync(archivePath, cancellationToken);
+            if (string.IsNullOrWhiteSpace(archiveScan.Sha256)
+                || !scannedArchiveHash.Equals(archiveScan.Sha256, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new IOException("Archiwum aktualizacji zmieniło się po skanowaniu SHIELD.");
+            }
+        }
 
-        var tempDirectory = Path.Combine(
-            Path.GetTempPath(),
-            "Relay",
-            "Shield",
-            Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(tempDirectory);
+        var godotArchiveMetadata = InspectGodotArchive(archivePath);
+        var extractToWorkDirectory = !godotArchiveMetadata.IsGodotMod
+            || BepInExInspector.ArchiveContainsModLayout(archivePath)
+            || UnityModManifestInspector.ArchiveDeclaresLoader(archivePath);
+        var reuseExtractedDirectory = !stageUpdateWorkDirectory
+            && !isLoaderPackage
+            && !Path.GetExtension(archivePath).Equals(".pck", StringComparison.OrdinalIgnoreCase)
+            && extractToWorkDirectory;
+        var temporaryDirectoryPath = reuseExtractedDirectory
+            ? Path.Combine(
+                _warehouse.EnsureModFolder(game, mod),
+                ".relay-import-" + Guid.NewGuid().ToString("N"))
+            : Path.Combine(
+                Path.GetTempPath(),
+                "Relay",
+                "Shield",
+                Guid.NewGuid().ToString("N"));
+        await using var extractedDirectory = new TemporaryDirectory(temporaryDirectoryPath, _logger);
+        Directory.CreateDirectory(extractedDirectory.DirectoryPath);
         _relayShield.ReportProgress(
             58,
             "SHIELD",
             "Bezpieczne rozpakowywanie archiwum.");
         RelayShieldScanResult folderScan;
-        try
+        if (!Path.GetExtension(archivePath).Equals(".pck", StringComparison.OrdinalIgnoreCase))
         {
-            if (!Path.GetExtension(archivePath).Equals(".pck", StringComparison.OrdinalIgnoreCase))
-                await ExtractArchiveAsync(archivePath, tempDirectory, cancellationToken);
-            else
-            {
-                var tempPck = Path.Combine(tempDirectory, Path.GetFileName(archivePath));
-                await Task.Run(() => File.Copy(archivePath, tempPck, overwrite: false), cancellationToken);
-            }
-
-            folderScan = await _relayShield.ScanAsync(tempDirectory, cancellationToken, gameId, modId);
-            if (!IsConfirmedClean(folderScan))
-            {
-                if (IsThreatOutcome(folderScan))
-                {
-                    throw new RelayShieldThreatException(
-                        BuildShieldBlockMessage("rozpakowaną zawartość", folderScan),
-                        folderScan,
-                        Path.GetFileNameWithoutExtension(archivePath));
-                }
-                throw new InvalidOperationException(
-                    BuildShieldBlockMessage("rozpakowaną zawartość", folderScan));
-            }
+            await ExtractArchiveAsync(archivePath, extractedDirectory.DirectoryPath, cancellationToken);
+            if (reuseExtractedDirectory)
+                await ExtractNestedArchivesAsync(extractedDirectory.DirectoryPath, cancellationToken);
         }
-        finally
+        else
         {
-            await Task.Run(() =>
+            var tempPck = Path.Combine(extractedDirectory.DirectoryPath, Path.GetFileName(archivePath));
+            await Task.Run(() => File.Copy(archivePath, tempPck, overwrite: false), cancellationToken);
+        }
+
+        folderScan = await _relayShield.ScanAsync(
+            extractedDirectory.DirectoryPath,
+            cancellationToken,
+            gameId,
+            modId);
+        if (!IsConfirmedClean(folderScan))
+        {
+            if (IsThreatOutcome(folderScan))
             {
-                try
-                {
-                    if (Directory.Exists(tempDirectory))
-                        Directory.Delete(tempDirectory, recursive: true);
-                }
-                catch (IOException) { }
-                catch (UnauthorizedAccessException) { }
-            }, CancellationToken.None);
+                throw new RelayShieldThreatException(
+                    BuildShieldBlockMessage("rozpakowaną zawartość", folderScan),
+                    folderScan,
+                    modName);
+            }
+            throw new InvalidOperationException(
+                BuildShieldBlockMessage("rozpakowaną zawartość", folderScan));
         }
 
         _relayShield.ReportProgress(
@@ -227,28 +449,28 @@ public sealed class ModLibraryService : IModLibraryService
             "SHIELD",
             "Wynik bezpieczny. Umieszczanie moda w magazynie.");
 
-        var archiveName = Path.GetFileName(archivePath);
-        var modName = Path.GetFileNameWithoutExtension(archiveName);
-        var game = (await ResolveGameAsync(gameId, installPath, cancellationToken)) with
-        {
-            Name = gameName
-        };
-        var mod = new Mod
-        {
-            Id = modId,
-            GameId = gameId,
-            Name = modName,
-            ArchiveSize = new FileInfo(archivePath).Length,
-            Format = Path.GetExtension(archiveName).TrimStart('.').ToUpperInvariant(),
-            Status = "NIEZAINSTALOWANY"
-        };
         var storedArchivePath = await _warehouse.StoreArchiveAsync(game, mod, archivePath, cancellationToken);
+        using var storedUpdateArchiveLease = stageUpdateWorkDirectory
+            ? File.OpenHandle(storedArchivePath, FileMode.Open, FileAccess.Read, FileShare.Read)
+            : null;
+        if (stageUpdateWorkDirectory)
+        {
+            var storedHash = await RelayShieldService.CalculateTargetHashAsync(storedArchivePath, cancellationToken);
+            if (string.IsNullOrWhiteSpace(archiveScan.Sha256)
+                || !storedHash.Equals(archiveScan.Sha256, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new IOException("Zapisane archiwum aktualizacji nie odpowiada plikowi skanowanemu przez SHIELD.");
+            }
+        }
         var modDirectory = Path.GetDirectoryName(storedArchivePath)!;
 
-        var workDirectory = GetWorkDirectory(storedArchivePath, isLoaderPackage);
+        var workDirectory = stageUpdateWorkDirectory
+            ? Path.Combine(modDirectory, "_work-update-" + Guid.NewGuid().ToString("N"))
+            : GetWorkDirectory(storedArchivePath, isLoaderPackage);
         if (isLoaderPackage && Directory.Exists(workDirectory))
             Directory.Delete(workDirectory, recursive: true);
-        Directory.CreateDirectory(workDirectory);
+        if (!reuseExtractedDirectory)
+            Directory.CreateDirectory(workDirectory);
         if (Path.GetExtension(archivePath).Equals(".pck", StringComparison.OrdinalIgnoreCase))
         {
             return new ModImportResult
@@ -270,31 +492,56 @@ public sealed class ModLibraryService : IModLibraryService
                     cancellationToken,
                     knownArchiveSha256: archiveScan.Sha256),
                 ArchiveScan = archiveScan,
-                ExtractedScan = folderScan
+                ExtractedScan = folderScan,
+                StagedWorkDirectory = stageUpdateWorkDirectory ? workDirectory : null
             };
         }
 
-        var godotArchiveMetadata = InspectGodotArchive(archivePath);
-        if (!godotArchiveMetadata.IsGodotMod
-            || BepInExInspector.ArchiveContainsModLayout(archivePath)
-            || UnityModManifestInspector.ArchiveDeclaresLoader(archivePath))
+        var reusedExtractedWork = false;
+        if (extractToWorkDirectory)
         {
-            await ExtractArchiveAsync(archivePath, workDirectory, cancellationToken);
-            await ExtractNestedArchivesAsync(workDirectory, cancellationToken);
+            if (reuseExtractedDirectory)
+            {
+                if (Directory.Exists(workDirectory))
+                    throw new IOException("Katalog pracy moda już istnieje; nie zastąpiono jego zawartości.");
+
+                Directory.Move(extractedDirectory.DirectoryPath, workDirectory);
+                var movedWorkHash = await RelayShieldService.CalculateTargetHashAsync(
+                    workDirectory,
+                    cancellationToken);
+                if (!string.Equals(
+                    movedWorkHash,
+                    folderScan.Sha256,
+                    StringComparison.OrdinalIgnoreCase))
+                {
+                    Directory.Delete(workDirectory, recursive: true);
+                    throw new IOException("Rozpakowana zawartość zmieniła się po skanowaniu SHIELD.");
+                }
+
+                reusedExtractedWork = true;
+            }
+            else
+            {
+                await ExtractArchiveAsync(archivePath, workDirectory, cancellationToken);
+                await ExtractNestedArchivesAsync(workDirectory, cancellationToken);
+            }
         }
 
-        folderScan = await _relayShield.ScanAsync(workDirectory, cancellationToken, gameId, modId);
-        if (!IsConfirmedClean(folderScan))
+        if (!reusedExtractedWork)
         {
-            if (IsThreatOutcome(folderScan))
+            folderScan = await _relayShield.ScanAsync(workDirectory, cancellationToken, gameId, modId);
+            if (!IsConfirmedClean(folderScan))
             {
-                throw new RelayShieldThreatException(
-                    BuildShieldBlockMessage("ostateczną zawartość katalogu pracy", folderScan),
-                    folderScan,
-                    modName);
+                if (IsThreatOutcome(folderScan))
+                {
+                    throw new RelayShieldThreatException(
+                        BuildShieldBlockMessage("ostateczną zawartość katalogu pracy", folderScan),
+                        folderScan,
+                        modName);
+                }
+                throw new InvalidOperationException(
+                    BuildShieldBlockMessage("ostateczną zawartość katalogu pracy", folderScan));
             }
-            throw new InvalidOperationException(
-                BuildShieldBlockMessage("ostateczną zawartość katalogu pracy", folderScan));
         }
 
         var supportedExtensions = new[] { ".pak", ".ucas", ".utoc", ".sig" };
@@ -386,7 +633,8 @@ public sealed class ModLibraryService : IModLibraryService
             CompatibilityMessage = compatibilityMessage,
             UnityRecognition = unityRecognition,
             ArchiveScan = archiveScan,
-            ExtractedScan = folderScan
+            ExtractedScan = folderScan,
+            StagedWorkDirectory = stageUpdateWorkDirectory ? workDirectory : null
         };
     }
 
@@ -395,7 +643,39 @@ public sealed class ModLibraryService : IModLibraryService
         string installPath,
         string? targetDirectory = null,
         CancellationToken cancellationToken = default) =>
-        InstallInternalAsync(mod, installPath, targetDirectory, null, cancellationToken);
+        DiagnosticsPerformanceTracker.MeasureAsync(
+            _diagnostics,
+            _logger,
+            "STORAGE & DEPLOYMENT",
+            "Install",
+            null,
+            () => InstallInternalAsync(mod, installPath, targetDirectory, null, null, cancellationToken),
+            cancellationToken,
+            gameIdOverride: mod.GameId);
+
+    public Task<ModImportResult> InstallAndVerifyAsync(
+        Mod mod,
+        string installPath,
+        Func<CancellationToken, Task> verifyBeforeCommit,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(verifyBeforeCommit);
+        return DiagnosticsPerformanceTracker.MeasureAsync(
+            _diagnostics,
+            _logger,
+            "STORAGE & DEPLOYMENT",
+            "InstallAndVerify",
+            null,
+            () => InstallInternalAsync(
+                mod,
+                installPath,
+                null,
+                null,
+                verifyBeforeCommit,
+                cancellationToken),
+            cancellationToken,
+            gameIdOverride: mod.GameId);
+    }
 
     public Task<ModImportResult> InstallManagedLoaderAsync(
         Mod mod,
@@ -406,7 +686,21 @@ public sealed class ModLibraryService : IModLibraryService
         ArgumentNullException.ThrowIfNull(confirmedExistingFiles);
         if (!IsManagedLoaderMod(mod))
             throw new ArgumentException("Only Relay-managed loader records use this install path.", nameof(mod));
-        return InstallInternalAsync(mod, installPath, null, confirmedExistingFiles, cancellationToken);
+        return DiagnosticsPerformanceTracker.MeasureAsync(
+            _diagnostics,
+            _logger,
+            "STORAGE & DEPLOYMENT",
+            "ManagedLoaderInstall",
+            null,
+            () => InstallInternalAsync(
+                mod,
+                installPath,
+                null,
+                confirmedExistingFiles,
+                null,
+                cancellationToken),
+            cancellationToken,
+            gameIdOverride: mod.GameId);
     }
 
     private async Task<ModImportResult> InstallInternalAsync(
@@ -414,6 +708,7 @@ public sealed class ModLibraryService : IModLibraryService
         string installPath,
         string? targetDirectory,
         IReadOnlyCollection<string>? confirmedExistingFiles,
+        Func<CancellationToken, Task>? verifyBeforeCommit,
         CancellationToken cancellationToken)
     {
         using var operation = _gameOperations?.BeginOperation(mod.GameId);
@@ -434,6 +729,23 @@ public sealed class ModLibraryService : IModLibraryService
         }
 
         var game = await ResolveGameAsync(mod.GameId, installPath, cancellationToken);
+        if (_connectService is not null
+            && await _connectService.GetConfirmedGameMismatchAsync(game, mod, cancellationToken) is { } mismatch)
+        {
+            await _logger.WriteAsync("WARNING", mismatch, cancellationToken);
+            return new ModImportResult
+            {
+                Name = mod.Name,
+                ArchivePath = mod.ArchivePath,
+                ArchiveSize = mod.ArchiveSize,
+                Format = mod.Format,
+                ModType = mod.ModType,
+                Status = "BŁĄD",
+                ErrorMessage = mismatch,
+                CopiedFiles = [],
+                BackupFiles = []
+            };
+        }
         await _gameBackups.EnsureGameFolderAsync(game, cancellationToken);
         var transactionId = await BeginInstallTransactionAsync(mod, game, cancellationToken);
         try
@@ -448,11 +760,29 @@ public sealed class ModLibraryService : IModLibraryService
                 cancellationToken);
             if (result.Status.Equals("AKTYWNY", StringComparison.OrdinalIgnoreCase))
             {
-                await SetInstallTransactionStateAsync(
-                    transactionId,
-                    "COMPLETED",
-                    null,
-                    cancellationToken);
+                if (verifyBeforeCommit is not null)
+                    await verifyBeforeCommit(cancellationToken);
+
+                if (_modRepository is not null && _installTransactionCommitter is null)
+                    throw new InvalidOperationException(
+                        "Atomic mod-state and install-journal commit is unavailable.");
+                if (_installTransactionCommitter is not null)
+                {
+                    await _installTransactionCommitter.CommitInstallAsync(
+                        transactionId,
+                        mod.GameId,
+                        mod.Id,
+                        result,
+                        cancellationToken);
+                }
+                else
+                {
+                    await SetInstallTransactionStateAsync(
+                        transactionId,
+                        "COMPLETED",
+                        null,
+                        cancellationToken);
+                }
                 return result;
             }
 
@@ -538,9 +868,7 @@ public sealed class ModLibraryService : IModLibraryService
             throw new InvalidOperationException("Brak ścieżki archiwum moda.");
         var archivePath = mod.ArchivePath;
         var modDirectory = Path.GetDirectoryName(archivePath)!;
-        var isGodotMod = mod.Format.Equals("PCK", StringComparison.OrdinalIgnoreCase)
-            || mod.ModType.Contains("Godot", StringComparison.OrdinalIgnoreCase)
-            || mod.ModType.Contains("mods-unpacked", StringComparison.OrdinalIgnoreCase);
+        var isGodotMod = IsGodotMod(mod);
         var preservesGodotZip = isGodotMod
             && mod.Format.Equals("ZIP", StringComparison.OrdinalIgnoreCase)
             && (mod.ModType.Equals("Godot Mod Loader", StringComparison.OrdinalIgnoreCase)
@@ -1021,11 +1349,8 @@ public sealed class ModLibraryService : IModLibraryService
             };
         }
 
-        var supportedExtensions = new[] { ".pak", ".ucas", ".utoc", ".sig" };
         var sources = Directory.EnumerateFiles(workDirectory, "*", SearchOption.AllDirectories)
-            .Where(path => supportedExtensions.Contains(
-                Path.GetExtension(path),
-                StringComparer.OrdinalIgnoreCase))
+            .Where(IsUnrealDeploymentFile)
             .ToArray();
         if (sources.Length == 0)
         {
@@ -1259,7 +1584,8 @@ public sealed class ModLibraryService : IModLibraryService
                     else if (archiveSource is null)
                         needsRepair = true;
                 }
-                if (string.Equals(deployed.Method, "COPY", StringComparison.OrdinalIgnoreCase))
+                if (string.Equals(deployed.Method, "COPY", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(deployed.Method, "SHARED", StringComparison.OrdinalIgnoreCase))
                 {
                     var copySource = File.Exists(deployed.SourcePath)
                         ? deployed.SourcePath
@@ -1383,16 +1709,10 @@ public sealed class ModLibraryService : IModLibraryService
         }
         finally
         {
-            await Task.Run(() =>
-            {
-                try
-                {
-                    if (Directory.Exists(workDirectory))
-                        Directory.Delete(workDirectory, recursive: true);
-                }
-                catch (IOException) { }
-                catch (UnauthorizedAccessException) { }
-            }, CancellationToken.None);
+            await TemporaryPathCleanup.DeleteDirectoryAsync(
+                workDirectory,
+                "mod identity analysis directory",
+                _logger);
         }
     }
 
@@ -1931,7 +2251,9 @@ public sealed class ModLibraryService : IModLibraryService
 
         var method = deployment.Method;
         var isHardlink = string.Equals(method, "HARDLINK", StringComparison.OrdinalIgnoreCase);
+        var isShared = string.Equals(method, "SHARED", StringComparison.OrdinalIgnoreCase);
         if (!isHardlink
+            && !isShared
             && !string.Equals(method, "COPY", StringComparison.OrdinalIgnoreCase)
             && !string.Equals(method, "UNCHANGED", StringComparison.OrdinalIgnoreCase))
         {
@@ -2025,16 +2347,22 @@ public sealed class ModLibraryService : IModLibraryService
         return issues;
     }
 
-    private async Task<IReadOnlyList<ModDeploymentFile>> LoadRegistryByGameAsync(
+    private Task<IReadOnlyList<ModDeploymentFile>> LoadRegistryByGameAsync(
+        Guid gameId,
+        CancellationToken cancellationToken) =>
+        LoadRegistryByGameAsync(_paths, gameId, cancellationToken);
+
+    internal static async Task<IReadOnlyList<ModDeploymentFile>> LoadRegistryByGameAsync(
+        IAppDataPaths paths,
         Guid gameId,
         CancellationToken cancellationToken)
     {
         var connectionString = new SqliteConnectionStringBuilder
         {
-            DataSource = _paths.DatabasePath,
+            DataSource = paths.DatabasePath,
             Mode = SqliteOpenMode.ReadOnly
         }.ToString();
-        await using var connection = new SqliteConnection(connectionString);
+        await using var connection = Relay.Infrastructure.Database.SqliteConnectionFactory.Create(connectionString);
         await connection.OpenAsync(cancellationToken);
         await using var command = connection.CreateCommand();
         command.CommandText = """
@@ -2062,6 +2390,39 @@ public sealed class ModLibraryService : IModLibraryService
         }
 
         return records;
+    }
+
+    private async Task MarkSharedDeploymentOwnersAsync(
+        IReadOnlyCollection<ModDeploymentFile> sharedOwners,
+        CancellationToken cancellationToken)
+    {
+        var connectionString = new SqliteConnectionStringBuilder
+        {
+            DataSource = _paths.DatabasePath,
+            Mode = SqliteOpenMode.ReadWriteCreate
+        }.ToString();
+        await using var connection = Relay.Infrastructure.Database.SqliteConnectionFactory.Create(connectionString);
+        await connection.OpenAsync(cancellationToken);
+        await EnsureRegistryTableAsync(connection, cancellationToken);
+        await using var transaction = connection.BeginTransaction();
+        foreach (var owner in sharedOwners)
+        {
+            await using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = """
+                UPDATE DeploymentRegistry
+                SET Method = 'SHARED'
+                WHERE GameId = $gameId AND ModId = $modId
+                    AND DestinationPath = $destination AND Sha256 = $sha256;
+                """;
+            command.Parameters.AddWithValue("$gameId", owner.GameId.ToString("D"));
+            command.Parameters.AddWithValue("$modId", owner.ModId.ToString("D"));
+            command.Parameters.AddWithValue("$destination", owner.DestinationPath);
+            command.Parameters.AddWithValue("$sha256", owner.Sha256);
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        await transaction.CommitAsync(cancellationToken);
     }
 
     private static BackgroundVerificationIssue CreateVerificationIssue(
@@ -2200,7 +2561,7 @@ public sealed class ModLibraryService : IModLibraryService
             DataSource = _paths.DatabasePath,
             Mode = SqliteOpenMode.ReadWriteCreate
         }.ToString();
-        await using var connection = new SqliteConnection(connectionString);
+        await using var connection = Relay.Infrastructure.Database.SqliteConnectionFactory.Create(connectionString);
         await connection.OpenAsync(cancellationToken);
         await EnsureRegistryTableAsync(connection, cancellationToken);
         await using var transaction = connection.BeginTransaction();
@@ -2259,6 +2620,17 @@ public sealed class ModLibraryService : IModLibraryService
             await command.ExecuteNonQueryAsync(cancellationToken);
         }
 
+        var gameId = deployments.FirstOrDefault()?.GameId
+            ?? retired.FirstOrDefault()?.GameId;
+        if (gameId.HasValue)
+        {
+            await SqliteModConflictStore.RefreshGameAsync(
+                connection,
+                (SqliteTransaction)transaction,
+                gameId.Value,
+                cancellationToken);
+        }
+
         await transaction.CommitAsync(cancellationToken);
     }
 
@@ -2271,13 +2643,22 @@ public sealed class ModLibraryService : IModLibraryService
             DataSource = _paths.DatabasePath,
             Mode = SqliteOpenMode.ReadWriteCreate
         }.ToString();
-        await using var connection = new SqliteConnection(connectionString);
+        await using var connection = Relay.Infrastructure.Database.SqliteConnectionFactory.Create(connectionString);
         await connection.OpenAsync(cancellationToken);
         await EnsureRegistryTableAsync(connection, cancellationToken);
+        await using var transaction =
+            (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
         await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = "DELETE FROM DeploymentRegistry WHERE ModId = $modId;";
         command.Parameters.AddWithValue("$modId", mod.Id.ToString("D"));
         await command.ExecuteNonQueryAsync(cancellationToken);
+        await SqliteModConflictStore.RefreshGameAsync(
+            connection,
+            transaction,
+            mod.GameId,
+            cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
     }
 
     private async Task RemoveRegistryEntryAsync(
@@ -2289,7 +2670,7 @@ public sealed class ModLibraryService : IModLibraryService
             DataSource = _paths.DatabasePath,
             Mode = SqliteOpenMode.ReadWriteCreate
         }.ToString();
-        await using var connection = new SqliteConnection(connectionString);
+        await using var connection = Relay.Infrastructure.Database.SqliteConnectionFactory.Create(connectionString);
         await connection.OpenAsync(cancellationToken);
         await EnsureRegistryTableAsync(connection, cancellationToken);
         await EnsureInstallTransactionTablesAsync(connection, cancellationToken);
@@ -2369,6 +2750,11 @@ public sealed class ModLibraryService : IModLibraryService
             await delete.ExecuteNonQueryAsync(cancellationToken);
         }
 
+        await SqliteModConflictStore.RefreshGameAsync(
+            connection,
+            transaction,
+            deployment.GameId,
+            cancellationToken);
         await transaction.CommitAsync(cancellationToken);
     }
 
@@ -2381,7 +2767,7 @@ public sealed class ModLibraryService : IModLibraryService
             DataSource = _paths.DatabasePath,
             Mode = SqliteOpenMode.ReadWriteCreate
         }.ToString();
-        await using var connection = new SqliteConnection(connectionString);
+        await using var connection = Relay.Infrastructure.Database.SqliteConnectionFactory.Create(connectionString);
         await connection.OpenAsync(cancellationToken);
         await EnsureRegistryTableAsync(connection, cancellationToken);
         await using var command = connection.CreateCommand();
@@ -2424,7 +2810,7 @@ public sealed class ModLibraryService : IModLibraryService
             DataSource = _paths.DatabasePath,
             Mode = SqliteOpenMode.ReadWriteCreate
         }.ToString();
-        await using var connection = new SqliteConnection(connectionString);
+        await using var connection = Relay.Infrastructure.Database.SqliteConnectionFactory.Create(connectionString);
         await connection.OpenAsync(cancellationToken);
         await EnsureInstallTransactionTablesAsync(connection, cancellationToken);
         await using var command = connection.CreateCommand();
@@ -2469,7 +2855,7 @@ public sealed class ModLibraryService : IModLibraryService
             DataSource = _paths.DatabasePath,
             Mode = SqliteOpenMode.ReadWriteCreate
         }.ToString();
-        await using var connection = new SqliteConnection(connectionString);
+        await using var connection = Relay.Infrastructure.Database.SqliteConnectionFactory.Create(connectionString);
         await connection.OpenAsync(cancellationToken);
         await EnsureInstallTransactionTablesAsync(connection, cancellationToken);
         await using var transaction = connection.BeginTransaction();
@@ -2590,7 +2976,7 @@ public sealed class ModLibraryService : IModLibraryService
         if (pendingCleanup.Count == 0)
             return;
 
-        await using var connection = new SqliteConnection($"Data Source={_paths.DatabasePath}");
+        await using var connection = Relay.Infrastructure.Database.SqliteConnectionFactory.Create($"Data Source={_paths.DatabasePath}");
         await connection.OpenAsync(cancellationToken);
         await using var command = connection.CreateCommand();
         command.CommandText = """
@@ -2641,7 +3027,7 @@ public sealed class ModLibraryService : IModLibraryService
             DataSource = _paths.DatabasePath,
             Mode = SqliteOpenMode.ReadWriteCreate
         }.ToString();
-        await using var connection = new SqliteConnection(connectionString);
+        await using var connection = Relay.Infrastructure.Database.SqliteConnectionFactory.Create(connectionString);
         await connection.OpenAsync(cancellationToken);
         await EnsureInstallTransactionTablesAsync(connection, cancellationToken);
         await using var command = connection.CreateCommand();
@@ -2667,7 +3053,7 @@ public sealed class ModLibraryService : IModLibraryService
             DataSource = _paths.DatabasePath,
             Mode = SqliteOpenMode.ReadWriteCreate
         }.ToString();
-        await using var connection = new SqliteConnection(connectionString);
+        await using var connection = Relay.Infrastructure.Database.SqliteConnectionFactory.Create(connectionString);
         await connection.OpenAsync(cancellationToken);
         await EnsureInstallTransactionTablesAsync(connection, cancellationToken);
         await using var command = connection.CreateCommand();
@@ -2843,7 +3229,7 @@ public sealed class ModLibraryService : IModLibraryService
             DataSource = _paths.DatabasePath,
             Mode = SqliteOpenMode.ReadWriteCreate
         }.ToString();
-        await using var connection = new SqliteConnection(connectionString);
+        await using var connection = Relay.Infrastructure.Database.SqliteConnectionFactory.Create(connectionString);
         await connection.OpenAsync(cancellationToken);
         await EnsureRegistryTableAsync(connection, cancellationToken);
         await using var transaction = connection.BeginTransaction();
@@ -3035,7 +3421,7 @@ public sealed class ModLibraryService : IModLibraryService
             DataSource = _paths.DatabasePath,
             Mode = SqliteOpenMode.ReadWriteCreate
         }.ToString();
-        await using var connection = new SqliteConnection(connectionString);
+        await using var connection = Relay.Infrastructure.Database.SqliteConnectionFactory.Create(connectionString);
         await connection.OpenAsync(cancellationToken);
         await EnsureInstallTransactionTablesAsync(connection, cancellationToken);
         await using var command = connection.CreateCommand();
@@ -3074,7 +3460,7 @@ public sealed class ModLibraryService : IModLibraryService
             DataSource = _paths.DatabasePath,
             Mode = SqliteOpenMode.ReadWriteCreate
         }.ToString();
-        await using var connection = new SqliteConnection(connectionString);
+        await using var connection = Relay.Infrastructure.Database.SqliteConnectionFactory.Create(connectionString);
         await connection.OpenAsync(cancellationToken);
         await EnsureInstallTransactionTablesAsync(connection, cancellationToken);
         await using var command = connection.CreateCommand();
@@ -3354,6 +3740,16 @@ public sealed class ModLibraryService : IModLibraryService
         var deployments = registry.Count > 0
             ? registry
             : ParseDeploymentFiles(mod.DeploymentFilesJson);
+        var activeModIds = _modRepository is null
+            ? new HashSet<Guid>()
+            : (await _modRepository.GetByGameAsync(mod.GameId, cancellationToken))
+                .Where(candidate => candidate.Id != mod.Id
+                    && candidate.Status.Equals("AKTYWNY", StringComparison.OrdinalIgnoreCase))
+                .Select(candidate => candidate.Id)
+                .ToHashSet();
+        IReadOnlyList<ModDeploymentFile> gameRegistry = activeModIds.Count == 0
+            ? []
+            : await LoadRegistryByGameAsync(mod.GameId, cancellationToken);
 
         if (deployments.Count == 0)
         {
@@ -3428,11 +3824,12 @@ public sealed class ModLibraryService : IModLibraryService
             {
                 if (observedDestinationHash.Equals(deployment.Sha256, StringComparison.OrdinalIgnoreCase) &&
                     (string.Equals(deployment.Method, "COPY", StringComparison.OrdinalIgnoreCase)
+                     || string.Equals(deployment.Method, "SHARED", StringComparison.OrdinalIgnoreCase)
                      || string.Equals(deployment.Method, "HARDLINK", StringComparison.OrdinalIgnoreCase)
                      || string.Equals(deployment.Method, "UNCHANGED", StringComparison.OrdinalIgnoreCase)))
                 {
-                    safeToRemove = string.Equals(deployment.Method, "COPY",
-                                         StringComparison.OrdinalIgnoreCase)
+                    safeToRemove = string.Equals(deployment.Method, "COPY", StringComparison.OrdinalIgnoreCase)
+                                   || string.Equals(deployment.Method, "SHARED", StringComparison.OrdinalIgnoreCase)
                                    ? await FilesAreSameAsync(deployment.SourcePath, destination, cancellationToken)
                                    : OperatingSystem.IsWindows()
                                      && !string.IsNullOrWhiteSpace(deployment.SourcePath)
@@ -3455,7 +3852,56 @@ public sealed class ModLibraryService : IModLibraryService
 
             if (!safeToRemove)
             {
+                GameBackupFile? restoredOriginal;
+                try
+                {
+                    restoredOriginal = await _gameBackups.GetVerifiedOriginalBackupAsync(
+                        mod.GameId,
+                        destination,
+                        cancellationToken);
+                }
+                catch (Exception exception) when (
+                    exception is IOException or UnauthorizedAccessException or JsonException)
+                {
+                    warnings.Add($"{deployment.FileName}: nie można zweryfikować kopii oryginału: {exception.Message}");
+                    continue;
+                }
+
+                if (restoredOriginal is not null && File.Exists(destination))
+                {
+                    var currentHash = await CalculateSha256Async(destination, cancellationToken);
+                    var currentSize = new FileInfo(destination).Length;
+                    if (currentSize == restoredOriginal.Size
+                        && currentHash.Equals(restoredOriginal.Sha256, StringComparison.OrdinalIgnoreCase))
+                    {
+                        var restoredSharedOwners = gameRegistry
+                            .Where(entry => activeModIds.Contains(entry.ModId)
+                                && PathsEqual(entry.DestinationPath, destination)
+                                && entry.Sha256.Equals(currentHash, StringComparison.OrdinalIgnoreCase))
+                            .ToArray();
+                        if (restoredSharedOwners.Length > 0)
+                        {
+                            await MarkSharedDeploymentOwnersAsync(restoredSharedOwners, cancellationToken);
+                            continue;
+                        }
+
+                        removed.Add(destination);
+                        continue;
+                    }
+                }
+
                 warnings.Add($"{deployment.FileName}: plik został zmieniony, zastąpiony lub nie można potwierdzić jego pochodzenia.");
+                continue;
+            }
+
+            var sharedOwners = gameRegistry
+                .Where(entry => activeModIds.Contains(entry.ModId)
+                    && PathsEqual(entry.DestinationPath, destination)
+                    && entry.Sha256.Equals(observedDestinationHash, StringComparison.OrdinalIgnoreCase))
+                .ToArray();
+            if (sharedOwners.Length > 0)
+            {
+                await MarkSharedDeploymentOwnersAsync(sharedOwners, cancellationToken);
                 continue;
             }
 
@@ -4164,7 +4610,17 @@ public sealed class ModLibraryService : IModLibraryService
         return NormalizeTargetDirectory(installPath);
     }
 
-    public string FindPakDirectory(string installPath)
+    internal static bool IsGodotMod(Mod mod) =>
+        mod.Format.Equals("PCK", StringComparison.OrdinalIgnoreCase)
+        || mod.ModType.Contains("Godot", StringComparison.OrdinalIgnoreCase)
+        || mod.ModType.Contains("mods-unpacked", StringComparison.OrdinalIgnoreCase);
+
+    internal static bool IsUnrealDeploymentFile(string path) =>
+        UnrealDeploymentExtensions.Contains(Path.GetExtension(path));
+
+    public string FindPakDirectory(string installPath) => ResolvePakDirectory(installPath);
+
+    internal static string ResolvePakDirectory(string installPath)
     {
         if (Directory.Exists(installPath))
         {
@@ -4246,8 +4702,11 @@ public sealed class ModLibraryService : IModLibraryService
         }
     }
 
-    private static GodotArchiveMetadata InspectGodotArchive(string archivePath)
+    private GodotArchiveMetadata InspectGodotArchive(string archivePath)
     {
+        if (Path.GetExtension(archivePath).Equals(".pck", StringComparison.OrdinalIgnoreCase))
+            return new GodotArchiveMetadata(false, false, string.Empty);
+
         try
         {
             using IArchive archive = Path.GetExtension(archivePath).ToLowerInvariant() switch
@@ -4280,10 +4739,15 @@ public sealed class ModLibraryService : IModLibraryService
             var manifestPath = string.Empty;
             if (!string.IsNullOrWhiteSpace(manifest))
             {
+                var inspectionDirectory = !string.IsNullOrWhiteSpace(
+                    Environment.GetEnvironmentVariable("RELAY_TEST_DATA_ROOT"))
+                    ? Path.Combine(_paths.RootDirectory, "_inspection")
+                    : Path.Combine(
+                        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                        "Relay",
+                        "_inspection");
                 manifestPath = Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "Relay",
-                    "_inspection",
+                    inspectionDirectory,
                     Guid.NewGuid().ToString("N") + "-manifest.json");
                 Directory.CreateDirectory(Path.GetDirectoryName(manifestPath)!);
                 File.WriteAllText(manifestPath, manifest);
@@ -4527,10 +4991,51 @@ public sealed class ModLibraryService : IModLibraryService
         return $"SHIELD nie potwierdził bezpiecznego wyniku dla {targetDescription}. Dodanie moda zostało wstrzymane.";
     }
 
+    internal sealed class NestedArchiveExtractionBudget
+    {
+        private readonly long _maximumExpandedBytes;
+        private readonly int _maximumEntries;
+        private long _declaredBytes;
+        private long _writtenBytes;
+        private int _entries;
+
+        public NestedArchiveExtractionBudget(
+            long maximumExpandedBytes = 4L * 1024 * 1024 * 1024,
+            int maximumEntries = 100_000)
+        {
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumExpandedBytes);
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumEntries);
+            _maximumExpandedBytes = maximumExpandedBytes;
+            _maximumEntries = maximumEntries;
+        }
+
+        public void AddEntry(long declaredBytes)
+        {
+            if (declaredBytes < 0
+                || _entries >= _maximumEntries
+                || declaredBytes > _maximumExpandedBytes - _declaredBytes)
+            {
+                throw new InvalidDataException("Zagnieżdżone archiwa przekraczają łączny limit danych lub plików.");
+            }
+
+            _entries++;
+            _declaredBytes += declaredBytes;
+        }
+
+        public void RecordWrittenBytes(int count)
+        {
+            if (count < 0 || count > _maximumExpandedBytes - _writtenBytes)
+                throw new InvalidDataException("Zagnieżdżone archiwa przekraczają łączny limit rozpakowanych danych.");
+
+            _writtenBytes += count;
+        }
+    }
+
     private static async Task ExtractArchiveAsync(
         string archivePath,
         string destination,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        NestedArchiveExtractionBudget? nestedBudget = null)
     {
         await Task.Run(() =>
         {
@@ -4577,6 +5082,7 @@ public sealed class ModLibraryService : IModLibraryService
                 var entrySize = entry.Size;
                 if (entrySize is < 0 or > maximumEntryBytes)
                     throw new InvalidDataException("Pojedynczy plik archiwum przekracza dozwolony rozmiar.");
+                nestedBudget?.AddEntry(entrySize);
                 extractedBytes += entrySize;
                 if (extractedBytes > maximumArchiveBytes)
                     throw new InvalidDataException("Rozpakowane dane przekraczają dozwolony limit.");
@@ -4599,6 +5105,7 @@ public sealed class ModLibraryService : IModLibraryService
                     cancellationToken.ThrowIfCancellationRequested();
                     if (count > remaining)
                         throw new InvalidDataException("Strumień archiwum przekroczył deklarowany rozmiar.");
+                    nestedBudget?.RecordWrittenBytes(count);
                     target.Write(buffer, 0, count);
                     remaining -= count;
                 }
@@ -4608,13 +5115,23 @@ public sealed class ModLibraryService : IModLibraryService
         }, cancellationToken);
     }
 
-    private static async Task ExtractNestedArchivesAsync(
+    internal static Task ExtractNestedArchivesAsync(
         string workDirectory,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken) =>
+        ExtractNestedArchivesAsync(
+            workDirectory,
+            cancellationToken,
+            new NestedArchiveExtractionBudget());
+
+    internal static async Task ExtractNestedArchivesAsync(
+        string workDirectory,
+        CancellationToken cancellationToken,
+        NestedArchiveExtractionBudget budget)
     {
         var nestedArchiveExtensions = new[] { ".zip", ".rar", ".7z" };
         var pending = new Queue<(string Path, int Depth)>();
         var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var createdDirectories = new List<string>();
 
         foreach (var archive in Directory.Exists(workDirectory)
                      ? Directory.EnumerateFiles(workDirectory, "*", SearchOption.AllDirectories)
@@ -4638,16 +5155,26 @@ public sealed class ModLibraryService : IModLibraryService
                 "_nested",
                 Guid.NewGuid().ToString("N")[..8]);
             Directory.CreateDirectory(destination);
+            createdDirectories.Add(destination);
             try
             {
-                await ExtractArchiveAsync(nestedArchive, destination, cancellationToken);
+                await ExtractArchiveAsync(nestedArchive, destination, cancellationToken, budget);
             }
             catch (Exception exception) when (
                 exception is IOException
                 or UnauthorizedAccessException
                 or SharpCompress.Common.InvalidFormatException)
             {
+                Directory.Delete(destination, recursive: true);
+                createdDirectories.Remove(destination);
                 continue;
+            }
+            catch
+            {
+                for (var index = createdDirectories.Count - 1; index >= 0; index--)
+                    if (Directory.Exists(createdDirectories[index]))
+                        Directory.Delete(createdDirectories[index], recursive: true);
+                throw;
             }
 
             foreach (var archive in Directory.EnumerateFiles(destination, "*", SearchOption.AllDirectories)

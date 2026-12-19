@@ -10,18 +10,30 @@ public sealed class GameOperationState : IGameOperationState
     public IDisposable BeginOperation(Guid gameId)
     {
         var entry = _entries.GetOrAdd(gameId, _ => new OperationEntry());
+        VerificationLease? verification;
         lock (entry.Sync)
         {
             entry.ActiveOperations++;
             entry.Version++;
+            verification = entry.Verification;
         }
-
-        return new OperationLease(entry);
+        var operation = new OperationLease(entry);
+        try
+        {
+            verification?.Cancel();
+            return operation;
+        }
+        catch
+        {
+            operation.Dispose();
+            throw;
+        }
     }
 
     public bool TryBeginOperation(Guid gameId, out IDisposable? operation)
     {
         var entry = _entries.GetOrAdd(gameId, _ => new OperationEntry());
+        VerificationLease? verification;
         lock (entry.Sync)
         {
             if (entry.ActiveOperations > 0)
@@ -33,6 +45,35 @@ public sealed class GameOperationState : IGameOperationState
             entry.ActiveOperations = 1;
             entry.Version++;
             operation = new OperationLease(entry);
+            verification = entry.Verification;
+        }
+        try
+        {
+            verification?.Cancel();
+            return true;
+        }
+        catch
+        {
+            operation.Dispose();
+            operation = null;
+            throw;
+        }
+    }
+
+    public bool TryBeginVerification(
+        Guid gameId, CancellationToken cancellationToken, out IGameVerificationLease? verification)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var entry = _entries.GetOrAdd(gameId, _ => new OperationEntry());
+        lock (entry.Sync)
+        {
+            if (entry.ActiveOperations > 0 || entry.Verification is not null)
+            {
+                verification = null;
+                return false;
+            }
+            entry.Verification = new VerificationLease(entry, cancellationToken, entry.Version);
+            verification = entry.Verification;
             return true;
         }
     }
@@ -68,6 +109,46 @@ public sealed class GameOperationState : IGameOperationState
         public object Sync { get; } = new();
         public int ActiveOperations { get; set; }
         public long Version { get; set; }
+        public VerificationLease? Verification { get; set; }
+    }
+
+    private sealed class VerificationLease : IGameVerificationLease
+    {
+        private readonly object _sync = new();
+        private readonly OperationEntry _entry;
+        private readonly CancellationTokenSource _cancellation;
+        private bool _disposed;
+        public long Version { get; }
+        public CancellationToken CancellationToken { get; }
+
+        public VerificationLease(OperationEntry entry, CancellationToken parentToken, long version)
+        {
+            _entry = entry;
+            _cancellation = CancellationTokenSource.CreateLinkedTokenSource(parentToken);
+            CancellationToken = _cancellation.Token;
+            Version = version;
+        }
+
+        public void Cancel()
+        {
+            lock (_sync)
+                if (!_disposed)
+                    _cancellation.Cancel();
+        }
+
+        public void Dispose()
+        {
+            lock (_entry.Sync)
+                if (ReferenceEquals(_entry.Verification, this))
+                    _entry.Verification = null;
+            lock (_sync)
+            {
+                if (_disposed)
+                    return;
+                _disposed = true;
+                _cancellation.Dispose();
+            }
+        }
     }
 
     private sealed class OperationLease(OperationEntry entry) : IDisposable

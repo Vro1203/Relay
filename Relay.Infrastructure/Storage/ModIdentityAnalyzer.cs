@@ -181,6 +181,8 @@ public static class ModIdentityAnalyzer
             || identity.GameId != mod.GameId
             || identity.DependencyAnalysis.Status is ModDependencyAnalysisStatus.NotAnalyzed
                 or ModDependencyAnalysisStatus.Analyzing
+            || identity.MetadataSource.Contains("Thunderstore", StringComparison.OrdinalIgnoreCase)
+                && identity.DependencyAnalysis.ManifestCount == 0
             || string.IsNullOrWhiteSpace(mod.ArchivePath))
         {
             return false;
@@ -239,6 +241,51 @@ public static class ModIdentityAnalyzer
         }
     }
 
+    internal static async Task<bool> IsContentCurrentAsync(
+        Mod mod,
+        CancellationToken cancellationToken)
+    {
+        var identity = mod.Identity;
+        if (identity is null
+            || string.IsNullOrWhiteSpace(mod.ArchivePath)
+            || !IsSha256(identity.ArchiveSha256)
+            || !IsSha256(identity.ContentSha256))
+        {
+            return false;
+        }
+
+        try
+        {
+            var modDirectory = Path.GetDirectoryName(Path.GetFullPath(mod.ArchivePath!))!;
+            ModLibraryService.EnsureNoReparsePoints(modDirectory, mod.ArchivePath!);
+            var workDirectory = GetWorkDirectory(mod);
+            ModLibraryService.EnsureNoReparsePoints(modDirectory, workDirectory);
+            var files = Directory.Exists(workDirectory)
+                ? RelayShieldService.EnumerateScanFiles(workDirectory, cancellationToken)
+                    .Take(MaximumFilesToInspect + 1)
+                    .OrderBy(path => Path.GetRelativePath(workDirectory, path), StringComparer.OrdinalIgnoreCase)
+                    .ToArray()
+                : [];
+            if (files.Length > MaximumFilesToInspect)
+                return false;
+            if (!IsCurrent(identity, mod))
+                return false;
+
+            var archiveHash = await CalculateSha256Async(mod.ArchivePath, cancellationToken);
+            if (!archiveHash.Equals(identity.ArchiveSha256, StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            var contentHash = await CalculateContentHashForFilesAsync(
+                workDirectory, archiveHash, files, cancellationToken);
+            return contentHash.Equals(identity.ContentSha256, StringComparison.OrdinalIgnoreCase)
+                && IsCurrent(identity, mod);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
     private static async Task<string> CalculateContentHashAsync(
         string root,
         string archiveHash,
@@ -251,7 +298,16 @@ public static class ModIdentityAnalyzer
         var files = EnumerateFiles(root, warnings, cancellationToken)
             .OrderBy(path => Path.GetRelativePath(root, path), StringComparer.OrdinalIgnoreCase)
             .ToArray();
-        if (files.Length == 0)
+        return await CalculateContentHashForFilesAsync(root, archiveHash, files, cancellationToken);
+    }
+
+    private static async Task<string> CalculateContentHashForFilesAsync(
+        string root,
+        string archiveHash,
+        IReadOnlyList<string> files,
+        CancellationToken cancellationToken)
+    {
+        if (files.Count == 0)
             return archiveHash;
 
         using var contentHash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
@@ -261,6 +317,7 @@ public static class ModIdentityAnalyzer
             var relativePath = Path.GetRelativePath(root, path).Replace('\\', '/');
             contentHash.AppendData(Encoding.UTF8.GetBytes(relativePath));
             contentHash.AppendData([0]);
+            ModLibraryService.EnsureNoReparsePoints(root, path);
             await using var stream = File.OpenRead(path);
             contentHash.AppendData(await SHA256.HashDataAsync(stream, cancellationToken));
             contentHash.AppendData([0x0A]);
@@ -344,6 +401,30 @@ public static class ModIdentityAnalyzer
                 var loader = ReadLoader(rootElement);
                 var supportedGames = ReadSupportedGames(rootElement);
 
+                if (!IsNestedGodotManifest(root, path)
+                    && LooksLikeThunderstoreManifest(rootElement, name, version))
+                {
+                    var separator = string.IsNullOrWhiteSpace(ns)
+                        ? name!.IndexOf('-', StringComparison.Ordinal)
+                        : -1;
+                    var hasInlineNamespace = separator > 0 && separator < name!.Length - 1;
+                    var packageId = !string.IsNullOrWhiteSpace(ns)
+                        ? $"{ns}-{name}"
+                        : name!;
+                    result.Add(new PackageMetadata(
+                        packageId,
+                        hasInlineNamespace ? name![(separator + 1)..] : name!,
+                        hasInlineNamespace ? name![..separator] : author,
+                        version,
+                        string.IsNullOrWhiteSpace(website) ? null : website,
+                        "manifest.json (Thunderstore)",
+                        loader is null ? "Unknown" : "UN",
+                        loader,
+                        runtime,
+                        supportedGames));
+                    continue;
+                }
+
                 if (!string.IsNullOrWhiteSpace(ns) && !string.IsNullOrWhiteSpace(name))
                 {
                     result.Add(new PackageMetadata(
@@ -385,6 +466,23 @@ public static class ModIdentityAnalyzer
         }
         return result;
     }
+
+    private static bool LooksLikeThunderstoreManifest(
+        JsonElement root,
+        string? name,
+        string? version) =>
+        !string.IsNullOrWhiteSpace(name)
+        && !string.IsNullOrWhiteSpace(version)
+        && (TryGetProperty(root, "dependencies", out _)
+            || ReadString(root, "website_url") is not null
+            || ReadString(root, "websiteUrl") is not null);
+
+    private static bool IsNestedGodotManifest(string root, string path) =>
+        Path.GetRelativePath(root, path)
+            .Split(
+                [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar],
+                StringSplitOptions.RemoveEmptyEntries)
+            .Any(segment => segment.Equals("mods-unpacked", StringComparison.OrdinalIgnoreCase));
 
     private static IReadOnlyList<ModPluginIdentity> ReadUnrealPlugins(
         string root,

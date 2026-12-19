@@ -1,4 +1,6 @@
 using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
 using Avalonia.Media;
 using Relay.App.Controls;
 using Relay.App.Services;
@@ -8,13 +10,1107 @@ using Relay.Core.Models;
 using Relay.Infrastructure.Database;
 using Relay.Infrastructure.Storage;
 using Microsoft.Data.Sqlite;
+using System.Globalization;
 using System.Security.Cryptography;
+using System.Xml.Linq;
 using Xunit;
 
 namespace Relay.Tests.Interface;
 
 public sealed class NavigationAndEngineTests
 {
+    [Theory]
+    [InlineData(ConnectPlatformOperationStatus.TimedOut, true)]
+    [InlineData(ConnectPlatformOperationStatus.NotFound, false)]
+    public void ConnectDetectionRetriesTransientTimeoutsButNotDefinitiveAbsence(
+        ConnectPlatformOperationStatus status,
+        bool expected)
+    {
+        var method = typeof(MainWindowViewModel).GetMethod(
+            "ShouldRetryConnectDetection",
+            System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!;
+        Assert.Equal(expected, method.Invoke(null, [status]));
+    }
+
+    [Fact]
+    public async Task ModLibraryScroll_CollapsesHeaderAndRestoresItAtTop()
+    {
+        var viewModel = CreateViewModel();
+        var changes = new List<string?>();
+        viewModel.PropertyChanged += (_, args) => changes.Add(args.PropertyName);
+        Assert.Equal(249, viewModel.ModLibraryHeaderHeight);
+        Assert.Equal(1, viewModel.ModLibraryHeaderOpacity);
+        Assert.False(viewModel.IsModLibraryHeaderCollapsed);
+
+        viewModel.ModLibraryScrollOffset = new Vector(0, 100);
+        Assert.Equal(149, viewModel.ModLibraryHeaderHeight);
+        Assert.Equal(-100, viewModel.ModLibraryHeaderTranslation);
+        Assert.InRange(viewModel.ModLibraryHeaderOpacity, 0.35, 0.36);
+        Assert.Contains(nameof(viewModel.GameArtworkOpacity), changes);
+        Assert.Contains(nameof(viewModel.IsModLibraryHeaderCollapsed), changes);
+
+        viewModel.ModLibraryScrollOffset = new Vector(0, 208);
+        Assert.False(viewModel.IsModLibraryHeaderCollapsed);
+        viewModel.ModLibraryScrollOffset = new Vector(0, 209);
+        Assert.True(viewModel.IsModLibraryHeaderCollapsed);
+        viewModel.ModLibraryScrollOffset = new Vector(0, 300);
+        Assert.Equal(40, viewModel.ModLibraryHeaderHeight);
+        Assert.Equal(0, viewModel.ModLibraryHeaderOpacity);
+        Assert.Equal(-155, viewModel.ModLibraryHeaderTranslation);
+
+        viewModel.ModLibraryScrollOffset = default;
+        Assert.Equal(249, viewModel.ModLibraryHeaderHeight);
+        Assert.Equal(1, viewModel.ModLibraryHeaderOpacity);
+        Assert.False(viewModel.IsModLibraryHeaderCollapsed);
+        Assert.Equal(0, viewModel.ModLibraryHeaderTranslation);
+
+        viewModel.ModLibraryScrollOffset = new Vector(0, 100);
+        await viewModel.OpenModLibraryCommand.ExecuteAsync(new GameCardViewModel(new Game
+        {
+            Name = "Game", InstallPath = Path.GetTempPath(), EngineStatus = "GE"
+        }));
+        Assert.Equal(default, viewModel.ModLibraryScrollOffset);
+        viewModel.StopModScanMonitor();
+    }
+
+    [Fact]
+    public async Task ReopeningSameModLibraryPreservesSearchAndScrollButSwitchingGamesResetsThem()
+    {
+        var viewModel = CreateViewModel();
+        var game = new Game
+        {
+            Id = Guid.NewGuid(),
+            Name = "Game",
+            InstallPath = Path.GetTempPath(),
+            EngineStatus = "GE"
+        };
+        try
+        {
+            await viewModel.OpenModLibraryCommand.ExecuteAsync(new GameCardViewModel(game));
+            viewModel.ModSearchText = "keep this search";
+            viewModel.ModLibraryScrollOffset = new Vector(0, 187);
+            viewModel.CloseModLibraryCommand.Execute(null);
+
+            await viewModel.OpenModLibraryCommand.ExecuteAsync(new GameCardViewModel(game));
+
+            Assert.Equal("keep this search", viewModel.ModSearchText);
+            Assert.Equal(new Vector(0, 187), viewModel.ModLibraryScrollOffset);
+
+            await viewModel.OpenModLibraryCommand.ExecuteAsync(new GameCardViewModel(game with
+            {
+                Id = Guid.NewGuid(),
+                Name = "Other game"
+            }));
+
+            Assert.Equal(string.Empty, viewModel.ModSearchText);
+            Assert.Equal(default, viewModel.ModLibraryScrollOffset);
+        }
+        finally
+        {
+            viewModel.StopModScanMonitor();
+        }
+    }
+
+    [Fact]
+    public async Task ModLibraryShowsDistinctEmptyLibraryAndNoSearchResultsStates()
+    {
+        var gameId = Guid.NewGuid();
+        var repository = new StubModRepository();
+        await repository.UpsertAsync(new Mod { GameId = gameId, Name = "Known mod" });
+        var viewModel = CreateViewModel(modRepository: repository);
+        try
+        {
+            await viewModel.OpenModLibraryCommand.ExecuteAsync(new GameCardViewModel(new Game
+            {
+                Id = gameId,
+                Name = "Game with mods",
+                InstallPath = Path.GetTempPath(),
+                EngineStatus = "GE"
+            }));
+
+            Assert.False(viewModel.IsModLibraryEmpty);
+            Assert.False(viewModel.IsModSearchEmpty);
+            viewModel.ModSearchText = "missing";
+            Assert.Empty(viewModel.ModLibraryItems);
+            Assert.True(viewModel.IsModSearchEmpty);
+            Assert.Contains("missing", viewModel.ModSearchEmptyMessage, StringComparison.OrdinalIgnoreCase);
+
+            await viewModel.OpenModLibraryCommand.ExecuteAsync(new GameCardViewModel(new Game
+            {
+                Id = Guid.NewGuid(),
+                Name = "Empty game",
+                InstallPath = Path.GetTempPath(),
+                EngineStatus = "GE"
+            }));
+
+            Assert.True(viewModel.IsModLibraryEmpty);
+            Assert.False(viewModel.IsModSearchEmpty);
+        }
+        finally
+        {
+            viewModel.StopModScanMonitor();
+        }
+    }
+
+    [Fact]
+    public async Task BagFailuresDoNotExposeTechnicalMessagesToTheMainInterface()
+    {
+        var technicalMessage = "SQLite error at C:\\private\\relay.db";
+        var errors = new StubErrorHandler();
+        var bagService = new StubBagService
+        {
+            CreateFailure = new IOException(technicalMessage),
+            ActivationResult = new BagActivationResult
+            {
+                Success = false,
+                RollbackCompleted = false,
+                ErrorMessage = technicalMessage
+            }
+        };
+        var viewModel = CreateViewModel(bagService: bagService, errorHandler: errors);
+        var gameId = Guid.NewGuid();
+        viewModel.SelectedGame = new GameCardViewModel(new Game
+        {
+            Id = gameId,
+            Name = "Fixture",
+            InstallPath = Path.GetTempPath(),
+            EngineStatus = "GE"
+        });
+        viewModel.BagName = "Test BAG";
+
+        await viewModel.SaveBagCommand.ExecuteAsync(null);
+
+        Assert.Contains("DIAGNOSTICS", viewModel.BagValidationMessage);
+        Assert.DoesNotContain(technicalMessage, viewModel.BagValidationMessage);
+        Assert.Same(bagService.CreateFailure, Assert.Single(errors.Exceptions));
+
+        var bag = new BagCardViewModel(new Bag
+        {
+            Id = Guid.NewGuid(),
+            GameId = gameId,
+            Name = "Test BAG",
+            Mods = [],
+            CreatedAt = DateTimeOffset.UtcNow,
+            ModifiedAt = DateTimeOffset.UtcNow
+        });
+        await viewModel.ToggleBagActiveCommand.ExecuteAsync(bag);
+
+        var notification = Assert.Single(viewModel.Notifications);
+        Assert.Contains("DIAGNOSTICS", notification.Message);
+        Assert.DoesNotContain(technicalMessage, notification.Message);
+        Assert.Contains("przywrócenia poprzedniego stanu", notification.Message);
+    }
+
+    [Fact]
+    public void ScrollBlur_TracksToolbarBounds()
+    {
+        var boundary = new ScrollBlurBoundaryConverter();
+        var bounds = new Rect(0, 250, 900, 85);
+        Assert.Equal(new RelativePoint(0, 323, RelativeUnit.Absolute),
+            boundary.Convert(bounds, typeof(RelativePoint), "top-start", CultureInfo.InvariantCulture));
+        Assert.Equal(new RelativePoint(0, 343, RelativeUnit.Absolute),
+            boundary.Convert(bounds, typeof(RelativePoint), "top-end", CultureInfo.InvariantCulture));
+        var viewportBounds = new Rect(0, 0, 900, 600);
+        Assert.Equal(new RelativePoint(0, 580, RelativeUnit.Absolute),
+            boundary.Convert(viewportBounds, typeof(RelativePoint), "bottom-start", CultureInfo.InvariantCulture));
+        Assert.Equal(new RelativePoint(0, 600, RelativeUnit.Absolute),
+            boundary.Convert(viewportBounds, typeof(RelativePoint), "bottom-end", CultureInfo.InvariantCulture));
+    }
+
+    [Fact]
+    public void ScrollBlur_BlursNearbyCardsWithoutReducingExistingFocusBlur()
+    {
+        Assert.Equal(0, ScrollCardBlurConverter.CalculateRadius(200, 40, 100, 600, 0, true));
+        Assert.Equal(2.5, ScrollCardBlurConverter.CalculateRadius(130, 40, 100, 600, 0, true));
+        Assert.Equal(5, ScrollCardBlurConverter.CalculateRadius(100, 40, 100, 600, 0, true));
+        Assert.Equal(7, ScrollCardBlurConverter.CalculateRadius(130, 40, 100, 600, 7, true));
+        Assert.Equal(0, ScrollCardBlurConverter.CalculateRadius(100, 40, 100, 600, 0, false));
+        Assert.Equal(7, ScrollCardBlurConverter.CalculateRadius(100, 40, 100, 600, 7, false));
+        Assert.Equal(0, ScrollCardBlurConverter.CalculateRadius(500, 40, 100, 600, 0, false));
+        Assert.Equal(2.5, ScrollCardBlurConverter.CalculateRadius(530, 40, 100, 600, 0, false));
+        Assert.Equal(5, ScrollCardBlurConverter.CalculateRadius(560, 40, 100, 600, 0, false));
+        Assert.Equal(7, ScrollCardBlurConverter.CalculateRadius(560, 40, 100, 600, 7, false));
+    }
+
+    [Fact]
+    public void ScrollBlur_UsesCurrentOffsetBeforeScrollLayoutCatchesUp()
+    {
+        var card = new Border { Height = 40 };
+        var content = new StackPanel { Children = { new Border { Height = 200 }, card } };
+        var presenter = new ScrollContentPresenter { Content = content };
+        var toolbar = new Border { Height = 112, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Top };
+        var viewport = new Grid { Children = { presenter, toolbar } };
+        presenter.UpdateChild();
+        viewport.Measure(new Size(400, 400));
+        viewport.Arrange(new Rect(0, 0, 400, 400));
+
+        var converter = new ScrollCardBlurConverter();
+        BlurEffect Convert(double offset, bool collapsed) => Assert.IsType<BlurEffect>(converter.Convert(
+            [new Vector(0, offset), card, toolbar, viewport, 0d, card.Bounds, content, toolbar.Bounds, collapsed, viewport.Bounds],
+            typeof(IEffect), null, CultureInfo.InvariantCulture));
+
+        Assert.Equal(0, Convert(0, false).Radius);
+        Assert.Equal(0, Convert(125, false).Radius);
+        Assert.Equal(5, Convert(125, true).Radius);
+        Assert.Equal(0, Convert(0, false).Radius);
+
+        viewport.Measure(new Size(400, 260));
+        viewport.Arrange(new Rect(0, 0, 400, 260));
+        Assert.InRange(Convert(0, false).Radius, 3.33, 3.34);
+        viewport.Measure(new Size(400, 400));
+        viewport.Arrange(new Rect(0, 0, 400, 400));
+        Assert.Equal(0, Convert(0, false).Radius);
+    }
+
+    [Fact]
+    public void BagScrollBlur_IsLightAndOnlyAppliesNearScrollableEdges()
+    {
+        Assert.Equal(0, ScrollViewportEdgeBlurConverter.CalculateRadius(4, 60, 400, 400, 0));
+        Assert.Equal(0, ScrollViewportEdgeBlurConverter.CalculateRadius(4, 60, 400, 1000, 0));
+        Assert.Equal(1.5, ScrollViewportEdgeBlurConverter.CalculateRadius(0, 60, 400, 1000, 100));
+        Assert.Equal(0, ScrollViewportEdgeBlurConverter.CalculateRadius(100, 60, 400, 1000, 100));
+        Assert.Equal(1.5, ScrollViewportEdgeBlurConverter.CalculateRadius(350, 60, 400, 1000, 100));
+        Assert.Equal(0, ScrollViewportEdgeBlurConverter.CalculateRadius(340, 60, 400, 1000, 600));
+    }
+
+    [Fact]
+    public void BagScrollBlur_UsesCurrentOffsetAndRespondsToViewportSize()
+    {
+        var card = new Border { Height = 40 };
+        var content = new StackPanel { Children = { new Border { Height = 200 }, card } };
+        var presenter = new ScrollContentPresenter { Content = content };
+        var viewport = new Grid { Children = { presenter } };
+        presenter.UpdateChild();
+        viewport.Measure(new Size(400, 400));
+        viewport.Arrange(new Rect(0, 0, 400, 400));
+        var converter = new ScrollViewportEdgeBlurConverter();
+
+        BlurEffect Convert(double offset, double height) => Assert.IsType<BlurEffect>(converter.Convert(
+            [new Vector(0, offset), card, content, viewport, card.Bounds, viewport.Bounds,
+             new Size(400, 1000), new Size(400, height)], typeof(IEffect), null, CultureInfo.InvariantCulture));
+
+        Assert.Equal(0, Convert(0, 400).Radius);
+        Assert.Equal(1.5, Convert(200, 400).Radius);
+        Assert.Equal(1.5, Convert(0, 220).Radius);
+        Assert.Equal(0, Convert(0, 400).Radius);
+    }
+
+    [Fact]
+    public void ScrollEdgeBlur_UsesOuterViewportForNestedScrollableContent()
+    {
+        var item = new Border { Height = 20 };
+        var inner = new ScrollContentPresenter { Content = item };
+        inner.UpdateChild();
+        var content = new StackPanel { Children = { new Border { Height = 200 }, inner } };
+        var outer = new ScrollContentPresenter { Content = content };
+        var viewport = new Grid { Children = { outer } };
+        outer.UpdateChild();
+        viewport.Measure(new Size(400, 400));
+        viewport.Arrange(new Rect(0, 0, 400, 400));
+        var converter = new ScrollViewportEdgeBlurConverter();
+
+        var effect = Assert.IsType<BlurEffect>(converter.Convert(
+            [new Vector(0, 200), item, content, viewport, item.Bounds, viewport.Bounds,
+             new Size(400, 1000), new Size(400, 400)], typeof(IEffect), null, CultureInfo.InvariantCulture));
+
+        Assert.Equal(1.5, effect.Radius);
+    }
+
+    [Fact]
+    public void BagScrollFade_TracksHiddenContentAndKeepsListEndsVisible()
+    {
+        var converter = new ScrollViewportEdgeFadeConverter();
+        LinearGradientBrush Convert(double offset, double viewport, double extent) =>
+            Assert.IsType<LinearGradientBrush>(converter.Convert(
+                [new Vector(0, offset), new Size(400, viewport), new Size(400, extent)],
+                typeof(IBrush), null, CultureInfo.InvariantCulture));
+
+        var start = Convert(0, 400, 1000);
+        Assert.Equal(255, start.GradientStops[0].Color.A);
+        Assert.Equal(0, start.GradientStops[3].Color.A);
+        var middle = Convert(100, 400, 1000);
+        Assert.Equal(0, middle.GradientStops[0].Color.A);
+        Assert.Equal(0, middle.GradientStops[3].Color.A);
+        Assert.Equal(0.06, middle.GradientStops[1].Offset, 3);
+        var end = Convert(600, 400, 1000);
+        Assert.Equal(0, end.GradientStops[0].Color.A);
+        Assert.Equal(255, end.GradientStops[3].Color.A);
+        var shortList = Convert(0, 40, 40);
+        Assert.Equal(255, shortList.GradientStops[0].Color.A);
+        Assert.Equal(255, shortList.GradientStops[3].Color.A);
+        Assert.Equal(0.5, shortList.GradientStops[1].Offset);
+        Assert.Equal(128, Convert(12, 400, 1000).GradientStops[0].Color.A);
+    }
+
+    [Fact]
+    public void BagCardIcon_UsesTheSharedCardHoverGlow()
+    {
+        var root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../"));
+        var view = XDocument.Load(Path.Combine(root, "Relay.App", "Views", "ModLibraryView.axaml"));
+        var theme = XDocument.Load(Path.Combine(root, "Relay.App", "Styles", "Theme.axaml"));
+        XNamespace avalonia = "https://github.com/avaloniaui";
+        XNamespace xaml = "http://schemas.microsoft.com/winfx/2006/xaml";
+        var bag = Assert.Single(view.Descendants(avalonia + "DataTemplate"),
+            element => (string?)element.Attribute(xaml + "DataType") == "vm:BagCardViewModel");
+        var card = Assert.Single(bag.Descendants(avalonia + "Border"),
+            element => ((string?)element.Attribute("Classes"))?.Split(' ').Contains("game-card") == true);
+        var icon = Assert.Single(card.Descendants(avalonia + "Border"),
+            element => (string?)element.Attribute("Classes") == "game-icon-glow");
+        Assert.Contains(icon.Descendants(avalonia + "Image"),
+            element => (string?)element.Attribute("Source") == "avares://Relay.App/Assets/bag-icon.png");
+        var hover = Assert.Single(theme.Descendants(avalonia + "Style"),
+            element => (string?)element.Attribute("Selector") == "Border.game-card:pointerover Border.game-icon-glow");
+        Assert.Contains(hover.Elements(avalonia + "Setter"),
+            element => (string?)element.Attribute("Property") == "BoxShadow");
+    }
+
+    [Fact]
+    public async Task BagCommands_CreateAndEditPersistAcrossNewViewModel()
+    {
+        var root = CreateTemporaryDirectory();
+        MainWindowViewModel? viewModel = null;
+        MainWindowViewModel? restarted = null;
+        try
+        {
+            var paths = new AppDataPaths(root);
+            await new SqliteDatabaseInitializer(paths).InitializeAsync();
+            var games = new SqliteGameRepository(paths);
+            var mods = new SqliteModRepository(paths);
+            var operations = new GameOperationState();
+            var configuration = new ModConfigurationService(
+                paths, games, mods, new StubModLibraryService(), new CleanBagShieldResults(),
+                new NotRunningGameDetector(), operations);
+            var service = new BagService(new SqliteBagRepository(paths), mods,
+                new SqliteModLoadOrderRepository(paths), configuration,
+                gameOperations: operations);
+            var game = new Game { Name = "Game", InstallPath = root, EngineStatus = "GE" };
+            await games.UpsertAsync(game);
+            var archive = Path.Combine(root, "mod.zip");
+            await File.WriteAllTextAsync(archive, "mod");
+            var mod = new Mod { GameId = game.Id, Name = "Mod", Version = "1.0", ArchivePath = archive, Status = "AKTYWNY" };
+            await mods.UpsertAsync(mod);
+
+            viewModel = CreateViewModel(modRepository: mods, bagService: service);
+            var gameCard = new GameCardViewModel(game);
+            await viewModel.OpenModLibraryCommand.ExecuteAsync(gameCard);
+            var notifications = new List<string?>();
+            viewModel.PropertyChanged += (_, args) => notifications.Add(args.PropertyName);
+            await viewModel.OpenBagCreatorCommand.ExecuteAsync(null);
+            Assert.Equal(1, viewModel.BagEnabledCount);
+            Assert.Contains(nameof(viewModel.BagEnabledCount), notifications);
+            viewModel.BagName = "Original";
+            viewModel.ToggleBagModSelectionCommand.Execute(Assert.Single(viewModel.BagModSelections));
+            await viewModel.SaveBagCommand.ExecuteAsync(null);
+            Assert.False(viewModel.IsBagModalOpen);
+            var card = Assert.Single(viewModel.BagLibraryItems);
+            Assert.False(card.IsActive);
+            Assert.False(Assert.Single(card.Mods).IsActive);
+            Assert.Equal("AKTYWNY", Assert.Single(await mods.GetByGameAsync(game.Id)).Status);
+
+            viewModel.ToggleBagOptionsCommand.Execute(card);
+            Assert.True(card.IsOptionsOpen);
+            viewModel.CloseBagOptions(card);
+            Assert.False(card.IsOptionsOpen);
+            Assert.False(card.IsFocused);
+            Assert.Null(viewModel.SelectedBag);
+            viewModel.ToggleBagOptionsCommand.Execute(card);
+            Assert.True(card.IsOptionsOpen);
+
+            notifications.Clear();
+            await viewModel.OpenBagSettingsCommand.ExecuteAsync(card);
+            Assert.False(card.IsOptionsOpen);
+            Assert.False(card.IsFocused);
+            Assert.Same(card, viewModel.SelectedBag);
+            Assert.Equal("Edytuj BAG", viewModel.BagModalTitle);
+            Assert.Equal("ZMIEŃ BAG", viewModel.BagModalActionText);
+            Assert.Contains(nameof(viewModel.BagModalActionText), notifications);
+            viewModel.BagName = "Edited";
+            viewModel.ToggleBagModSelectionCommand.Execute(Assert.Single(viewModel.BagModSelections));
+            await viewModel.SaveBagCommand.ExecuteAsync(null);
+            Assert.False(viewModel.IsBagModalOpen);
+            card = Assert.Single(viewModel.BagLibraryItems);
+            Assert.Equal("Edited", card.Name);
+            Assert.True(Assert.Single(card.Mods).IsActive);
+            Assert.Equal("AKTYWNY", Assert.Single(await mods.GetByGameAsync(game.Id)).Status);
+
+            await viewModel.ToggleBagActiveCommand.ExecuteAsync(card);
+            Assert.False(viewModel.IsAnyModalOpen);
+            Assert.Same(card, Assert.Single(viewModel.BagLibraryItems));
+            Assert.True(card.IsActive);
+            Assert.True(Assert.Single(await service.GetByGameAsync(game.Id)).IsActive);
+            await viewModel.ToggleBagActiveCommand.ExecuteAsync(card);
+            Assert.False(viewModel.IsAnyModalOpen);
+            Assert.Same(card, Assert.Single(viewModel.BagLibraryItems));
+            Assert.False(card.IsActive);
+            Assert.Equal("AKTYWNY", Assert.Single(await mods.GetByGameAsync(game.Id)).Status);
+
+            viewModel.ToggleBagOptionsCommand.Execute(card);
+            viewModel.OpenDeleteBagConfirmationCommand.Execute(card);
+            Assert.False(card.IsOptionsOpen);
+            Assert.False(card.IsFocused);
+            Assert.Same(card, viewModel.SelectedBag);
+            Assert.True(viewModel.IsDeleteBagConfirmationOpen);
+            viewModel.CloseModalCommand.Execute(null);
+
+            restarted = CreateViewModel(modRepository: new SqliteModRepository(paths),
+                bagService: new BagService(
+                    new SqliteBagRepository(paths),
+                    new SqliteModRepository(paths),
+                    new SqliteModLoadOrderRepository(paths),
+                    gameOperations: operations));
+            await restarted.OpenModLibraryCommand.ExecuteAsync(gameCard);
+            var persisted = Assert.Single(restarted.BagLibraryItems);
+            Assert.Equal(card.Id, persisted.Id);
+            Assert.Equal("Edited", persisted.Name);
+            Assert.True(Assert.Single(persisted.Mods).IsActive);
+            Assert.False(persisted.IsActive);
+
+            var other = await service.CreateAsync(game.Id, "ZZZ", Array.Empty<Guid>());
+            var otherCard = new BagCardViewModel(other);
+            viewModel.BagLibraryItems.Insert(0, otherCard);
+            await viewModel.ToggleBagActiveCommand.ExecuteAsync(card);
+            Assert.False(viewModel.IsAnyModalOpen);
+            Assert.Same(otherCard, viewModel.BagLibraryItems[0]);
+            Assert.Same(card, viewModel.BagLibraryItems[1]);
+            Assert.True(card.IsActive);
+            await viewModel.ToggleBagActiveCommand.ExecuteAsync(card);
+            Assert.False(viewModel.IsAnyModalOpen);
+            Assert.False(card.IsActive);
+            await service.DeleteAsync(other.Id);
+
+            Assert.True(await mods.DeleteAsync(mod.Id));
+            await viewModel.OpenModLibraryCommand.ExecuteAsync(gameCard);
+            await viewModel.OpenBagSettingsCommand.ExecuteAsync(Assert.Single(viewModel.BagLibraryItems));
+            var removed = Assert.Single(viewModel.BagModSelections);
+            Assert.True(removed.IsMissing);
+            viewModel.ToggleBagModSelectionCommand.Execute(removed);
+            viewModel.BagName = "Edited again";
+            await viewModel.SaveBagCommand.ExecuteAsync(null);
+            Assert.False(viewModel.IsBagModalOpen);
+            var saved = Assert.Single(await service.GetByGameAsync(game.Id));
+            Assert.Equal("Edited again", saved.Name);
+            Assert.Equal(BagModState.Removed, Assert.Single(saved.Mods).State);
+            Assert.False(saved.Mods.Single().IsActive);
+        }
+        finally
+        {
+            viewModel?.StopModScanMonitor();
+            restarted?.StopModScanMonitor();
+            SqliteConnection.ClearAllPools();
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task FreshViewModelShowsPersistedActiveBagAndModAfterRestart()
+    {
+        var root = CreateTemporaryDirectory();
+        MainWindowViewModel? restarted = null;
+        try
+        {
+            var paths = new AppDataPaths(root);
+            await new SqliteDatabaseInitializer(paths).InitializeAsync();
+            var games = new SqliteGameRepository(paths);
+            var mods = new SqliteModRepository(paths);
+            var bagRepository = new SqliteBagRepository(paths);
+            var operations = new GameOperationState();
+            var game = new Game
+            {
+                Name = "Restart fixture",
+                InstallPath = root,
+                EngineStatus = "GE"
+            };
+            await games.UpsertAsync(game);
+
+            var archive = Path.Combine(root, "mod.zip");
+            await File.WriteAllTextAsync(archive, "clean fixture");
+            var mod = new Mod
+            {
+                GameId = game.Id,
+                Name = "Active mod",
+                ArchivePath = archive,
+                Status = "WYŁĄCZONY"
+            };
+            await mods.UpsertAsync(mod);
+
+            var library = new StubModLibraryService
+            {
+                InstallResultFactory = item => ImportResult(item, "AKTYWNY"),
+                DisableResultFactory = item => ImportResult(item, "WYŁĄCZONY")
+            };
+            var configuration = new ModConfigurationService(
+                paths,
+                games,
+                mods,
+                library,
+                new CleanBagShieldResults(),
+                new NotRunningGameDetector(),
+                operations);
+            var bags = new BagService(
+                bagRepository,
+                mods,
+                configuration: configuration,
+                gameOperations: operations);
+            var bag = await bags.CreateAsync(
+                game.Id,
+                "Persisted active BAG",
+                [new BagModSelection { ModId = mod.Id, IsActive = true }]);
+            var activation = await bags.ActivateAsync(game.Id, bag.Id);
+            Assert.True(activation.Success, activation.ErrorMessage);
+
+            var restartedMods = new SqliteModRepository(paths);
+            var restartedBags = new BagService(
+                new SqliteBagRepository(paths),
+                restartedMods,
+                new SqliteModLoadOrderRepository(paths),
+                gameOperations: new GameOperationState());
+            restarted = CreateViewModel(
+                modRepository: restartedMods,
+                bagService: restartedBags);
+            await restarted.InitializeAsync();
+            restarted.Games.Clear();
+            restarted.Games.Add(new GameCardViewModel(game));
+            await restarted.OpenModLibraryCommand.ExecuteAsync(
+                Assert.Single(restarted.Games));
+
+            var persistedBag = Assert.Single(restarted.BagLibraryItems);
+            Assert.Equal(bag.Id, persistedBag.Id);
+            Assert.True(persistedBag.IsActive);
+            Assert.True(Assert.Single(persistedBag.Mods).IsActive);
+            var persistedMod = Assert.Single(restarted.ModLibraryItems);
+            Assert.Equal(mod.Id, persistedMod.Id);
+            Assert.Equal("AKTYWNY", persistedMod.Status);
+            Assert.Equal(
+                "AKTYWNY",
+                Assert.Single(await restartedMods.GetByGameAsync(game.Id)).Status);
+        }
+        finally
+        {
+            restarted?.StopModScanMonitor();
+            SqliteConnection.ClearAllPools();
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task BagToggleRefreshesModCardsAndDoesNotNotifyForSuccessfulSwitches()
+    {
+        var root = CreateTemporaryDirectory();
+        MainWindowViewModel? viewModel = null;
+        try
+        {
+            var paths = new AppDataPaths(root);
+            await new SqliteDatabaseInitializer(paths).InitializeAsync();
+            var games = new SqliteGameRepository(paths);
+            var mods = new SqliteModRepository(paths);
+            var game = new Game { Name = "Game", InstallPath = root, EngineStatus = "GE" };
+            await games.UpsertAsync(game);
+            var archive = Path.Combine(root, "mod.zip");
+            await File.WriteAllTextAsync(archive, "fixture");
+            var mod = new Mod { GameId = game.Id, Name = "Mod", ArchivePath = archive, Status = "WYŁĄCZONY" };
+            await mods.UpsertAsync(mod);
+            ModImportResult Result(Mod item, string status) => new()
+            {
+                Name = item.Name, ArchivePath = item.ArchivePath!, ArchiveSize = item.ArchiveSize,
+                Format = item.Format, ModType = item.ModType, Status = status, CopiedFiles = [], BackupFiles = []
+            };
+            var library = new StubModLibraryService
+            {
+                InstallResultFactory = item => Result(item, "AKTYWNY"),
+                DisableResultFactory = item => Result(item, "WYŁĄCZONY")
+            };
+            var shield = new CleanBagShieldResults();
+            var operations = new GameOperationState();
+            var configuration = new ModConfigurationService(
+                paths, games, mods, library, shield, new NotRunningGameDetector(), operations);
+            var bags = new BagService(
+                new SqliteBagRepository(paths), mods, configuration: configuration, gameOperations: operations);
+            await bags.CreateAsync(game.Id, "BAG", [new BagModSelection { ModId = mod.Id, IsActive = true }]);
+            viewModel = CreateViewModel(modRepository: mods, modLibraryService: library, bagService: bags);
+            await viewModel.OpenModLibraryCommand.ExecuteAsync(new GameCardViewModel(game));
+            var modCard = Assert.Single(viewModel.ModLibraryItems);
+            var bagCard = Assert.Single(viewModel.BagLibraryItems);
+            Assert.Equal("WYŁĄCZONY", modCard.Status);
+
+            await viewModel.ToggleBagActiveCommand.ExecuteAsync(bagCard);
+
+            Assert.Equal("AKTYWNY", Assert.Single(await mods.GetByGameAsync(game.Id)).Status);
+            Assert.Equal("AKTYWNY", modCard.Status);
+            Assert.True(bagCard.IsActive);
+
+            await viewModel.ToggleBagActiveCommand.ExecuteAsync(bagCard);
+
+            Assert.Equal("WYŁĄCZONY", Assert.Single(await mods.GetByGameAsync(game.Id)).Status);
+            Assert.Equal("WYŁĄCZONY", modCard.Status);
+            Assert.False(bagCard.IsActive);
+            Assert.Equal(1, library.InstallCount);
+            Assert.Equal(1, library.DisableCount);
+            Assert.DoesNotContain(viewModel.Notifications,
+                item => item.Title is "BAG aktywny" or "BAG dezaktywowany");
+        }
+        finally
+        {
+            viewModel?.StopModScanMonitor();
+            SqliteConnection.ClearAllPools();
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task BagCommands_BlockedActivationReportsFailureWithoutConfirmation()
+    {
+        var root = CreateTemporaryDirectory();
+        MainWindowViewModel? viewModel = null;
+        try
+        {
+            var paths = new AppDataPaths(root);
+            await new SqliteDatabaseInitializer(paths).InitializeAsync();
+            var games = new SqliteGameRepository(paths);
+            var mods = new SqliteModRepository(paths);
+            var bags = new BagService(
+                new SqliteBagRepository(paths), mods, gameOperations: new GameOperationState());
+            var game = new Game { Name = "Game", InstallPath = root, EngineStatus = "GE" };
+            await games.UpsertAsync(game);
+            var archive = Path.Combine(root, "mod.zip");
+            await File.WriteAllTextAsync(archive, "fixture");
+            var mod = new Mod { GameId = game.Id, Name = "Mod", ArchivePath = archive, Status = "WYŁĄCZONY" };
+            await mods.UpsertAsync(mod);
+            var bag = await bags.CreateAsync(game.Id, "BAG", [new BagModSelection { ModId = mod.Id, IsActive = true }]);
+            File.Delete(archive);
+            viewModel = CreateViewModel(modRepository: mods, bagService: bags);
+            await viewModel.OpenModLibraryCommand.ExecuteAsync(new GameCardViewModel(game));
+
+            var card = Assert.Single(viewModel.BagLibraryItems);
+            await viewModel.ToggleBagActiveCommand.ExecuteAsync(card);
+
+            Assert.False(viewModel.IsAnyModalOpen);
+            Assert.False(card.IsActive);
+            Assert.False((await bags.GetByGameAsync(game.Id)).Single(item => item.Id == bag.Id).IsActive);
+            Assert.Contains(viewModel.Notifications, notification => notification.Title == "Nie przełączono BAG-a"
+                && notification.Message.Contains("archiwum", StringComparison.OrdinalIgnoreCase));
+            await viewModel.ToggleBagActiveCommand.ExecuteAsync(card);
+            Assert.Single(viewModel.Notifications, notification => notification.Title == "Nie przełączono BAG-a");
+        }
+        finally
+        {
+            viewModel?.StopModScanMonitor();
+            SqliteConnection.ClearAllPools();
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task BagCommands_ValidationAndStorageErrorsKeepDialogOpen()
+    {
+        var root = CreateTemporaryDirectory();
+        MainWindowViewModel? viewModel = null;
+        try
+        {
+            var paths = new AppDataPaths(root);
+            await new SqliteDatabaseInitializer(paths).InitializeAsync();
+            var mods = new SqliteModRepository(paths);
+            var errors = new StubErrorHandler();
+            viewModel = CreateViewModel(modRepository: mods, errorHandler: errors,
+                bagService: new BagService(new SqliteBagRepository(paths), mods));
+            viewModel.SelectedGame = new GameCardViewModel(new Game { Name = "Unregistered", InstallPath = root });
+            await viewModel.OpenBagCreatorCommand.ExecuteAsync(null);
+            await viewModel.SaveBagCommand.ExecuteAsync(null);
+            Assert.True(viewModel.IsBagModalOpen);
+            Assert.Contains("nazwę", viewModel.BagValidationMessage);
+
+            viewModel.BagName = new string('a', 101);
+            await viewModel.SaveBagCommand.ExecuteAsync(null);
+            Assert.Contains("100", viewModel.BagValidationMessage);
+            Assert.Empty(errors.Exceptions);
+
+            viewModel.BagName = "Valid";
+            await viewModel.SaveBagCommand.ExecuteAsync(null);
+            Assert.True(viewModel.IsBagModalOpen);
+            Assert.Contains("Nie udało się zapisać", viewModel.BagValidationMessage);
+            Assert.Single(errors.Exceptions);
+            Assert.Empty(viewModel.BagLibraryItems);
+        }
+        finally
+        {
+            viewModel?.StopModScanMonitor();
+            SqliteConnection.ClearAllPools();
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ModImportSchedulesConnectDetectionAfterSuccessfulSaveWithoutWaitingForIt()
+    {
+        var root = CreateTemporaryDirectory();
+        MainWindowViewModel? viewModel = null;
+        try
+        {
+            var archivePath = Path.Combine(root, "preview-name.zip");
+            await File.WriteAllTextAsync(archivePath, "archive");
+            var game = new Game { Name = "Fixture Game", InstallPath = root };
+            var mods = new StubModRepository();
+            var connect = new RecordingConnectService(mods);
+            var backgroundTasks = new QueuedBackgroundTaskRunner();
+            viewModel = CreateViewModel(
+                completion: TimeSpan.FromMilliseconds(1),
+                modRepository: mods,
+                modLibraryService: new StubModLibraryService(),
+                connectService: connect,
+                backgroundTaskRunner: backgroundTasks,
+                modDependencyCheckService: new StubModDependencyCheckService());
+            viewModel.SelectedGame = new GameCardViewModel(game);
+
+            var imported = await viewModel.ImportModArchiveAsync(archivePath);
+
+            Assert.True(imported);
+            Assert.Single(mods.Mods);
+            Assert.Equal(1, connect.FindMatchesCount);
+            Assert.Single(backgroundTasks.Queued);
+
+            await backgroundTasks.RunNextAsync();
+
+            Assert.Equal(2, connect.FindMatchesCount);
+            Assert.Equal(game.Id, Assert.IsType<ConnectDetectionInput>(connect.LastInput).GameId);
+            Assert.Equal(mods.Mods.Single().Id, connect.LastInput!.ModId);
+            Assert.Equal("preview-name.zip", connect.LastInput.ArchiveFileName);
+        }
+        finally
+        {
+            viewModel?.StopModScanMonitor();
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ModImportAutomaticallyActivatesAfterPreflightPasses()
+    {
+        var root = CreateTemporaryDirectory();
+        MainWindowViewModel? viewModel = null;
+        try
+        {
+            var archivePath = Path.Combine(root, "safe-mod.zip");
+            await File.WriteAllTextAsync(archivePath, "archive");
+            var game = new Game { Name = "Fixture Game", InstallPath = root };
+            var modId = Guid.NewGuid();
+            var repository = new StubModRepository();
+            var library = new StubModLibraryService
+            {
+                ImportResult = new ModImportResult
+                {
+                    ModId = modId,
+                    Name = "Safe mod",
+                    ArchivePath = archivePath,
+                    ArchiveSize = 7,
+                    Format = "ZIP",
+                    ModType = "Fixture",
+                    Status = "NIEZAINSTALOWANY",
+                    CopiedFiles = [],
+                    BackupFiles = []
+                },
+                InstallResultFactory = mod => ImportResult(mod, "AKTYWNY")
+            };
+            viewModel = CreateViewModel(
+                modRepository: repository,
+                modLibraryService: library,
+                modShieldResults: new CleanBagShieldResults(),
+                modConflictCheckService: new StubModConflictCheckService
+                {
+                    CurrentCheck = new ModConflictCheckRecord
+                    {
+                        GameId = game.Id,
+                        Status = ModConflictCheckStatus.Clean,
+                        CheckedAt = DateTimeOffset.UtcNow,
+                        Snapshot = "clean"
+                    }
+                });
+            viewModel.SelectedGame = new GameCardViewModel(game);
+
+            var imported = await viewModel.ImportModArchiveAsync(archivePath);
+
+            Assert.True(imported);
+            Assert.Equal(1, library.InstallCount);
+            Assert.Equal("AKTYWNY", Assert.Single(repository.Mods).Status);
+        }
+        finally
+        {
+            viewModel?.StopModScanMonitor();
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ModImportLeavesModInactiveWhenConfirmedConflictWouldBeCreated()
+    {
+        var root = CreateTemporaryDirectory();
+        MainWindowViewModel? viewModel = null;
+        try
+        {
+            var archivePath = Path.Combine(root, "conflicting-mod.zip");
+            await File.WriteAllTextAsync(archivePath, "archive");
+            var game = new Game { Name = "Fixture Game", InstallPath = root };
+            var modId = Guid.NewGuid();
+            var activeMod = new Mod
+            {
+                GameId = game.Id,
+                Name = "Active mod",
+                Status = "AKTYWNY"
+            };
+            var repository = new StubModRepository();
+            repository.Mods.Add(activeMod);
+            var library = new StubModLibraryService
+            {
+                ImportResult = new ModImportResult
+                {
+                    ModId = modId,
+                    Name = "Conflicting mod",
+                    ArchivePath = archivePath,
+                    ArchiveSize = 7,
+                    Format = "ZIP",
+                    ModType = "Fixture",
+                    Status = "NIEZAINSTALOWANY",
+                    CopiedFiles = [],
+                    BackupFiles = []
+                },
+                InstallResultFactory = mod => ImportResult(mod, "AKTYWNY")
+            };
+            viewModel = CreateViewModel(
+                modRepository: repository,
+                modLibraryService: library,
+                modShieldResults: new CleanBagShieldResults(),
+                modConflictCheckService: new StubModConflictCheckService
+                {
+                    CurrentCheck = new ModConflictCheckRecord
+                    {
+                        GameId = game.Id,
+                        Status = ModConflictCheckStatus.Potential,
+                        CheckedAt = DateTimeOffset.UtcNow,
+                        Snapshot = "candidate-conflict",
+                        Findings =
+                        [
+                            new ModConflictCheckFinding
+                            {
+                                EdgeId = Guid.NewGuid(),
+                                ModIds = [modId, activeMod.Id],
+                                State = ModConflictState.PotentialConflict,
+                                Reason = "Different files target the same path.",
+                                ProblemPaths = ["BepInEx/plugins/shared.dll"],
+                                Severity = ModConflictSeverity.Major,
+                                Confidence = ModConflictConfidence.High,
+                                Source = "FileIndex",
+                                Scope = ModConflictScope.Potential,
+                                IsActiveConflict = false
+                            }
+                        ]
+                    }
+                });
+            viewModel.SelectedGame = new GameCardViewModel(game);
+
+            var imported = await viewModel.ImportModArchiveAsync(archivePath);
+
+            Assert.True(imported);
+            Assert.Equal(0, library.InstallCount);
+            Assert.Equal("NIEZAINSTALOWANY", repository.Mods.Single(mod => mod.Id == modId).Status);
+            Assert.Contains(viewModel.Notifications, notification =>
+                notification.Title == "Zablokowano aktywację moda"
+                && notification.Message.Contains("potwierdzony konflikt", StringComparison.OrdinalIgnoreCase));
+        }
+        finally
+        {
+            viewModel?.StopModScanMonitor();
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ModImportLeavesModInactiveWhenRequiredDependencyIsMissing()
+    {
+        var root = CreateTemporaryDirectory();
+        MainWindowViewModel? viewModel = null;
+        try
+        {
+            var archivePath = Path.Combine(root, "dependent-mod.zip");
+            await File.WriteAllTextAsync(archivePath, "archive");
+            var game = new Game { Name = "Fixture Game", InstallPath = root };
+            var modId = Guid.NewGuid();
+            var repository = new StubModRepository();
+            var library = new StubModLibraryService
+            {
+                ImportResult = new ModImportResult
+                {
+                    ModId = modId,
+                    Name = "Dependent mod",
+                    ArchivePath = archivePath,
+                    ArchiveSize = 7,
+                    Format = "ZIP",
+                    ModType = "Fixture",
+                    Status = "NIEZAINSTALOWANY",
+                    CopiedFiles = [],
+                    BackupFiles = []
+                },
+                InstallResultFactory = mod => ImportResult(mod, "AKTYWNY")
+            };
+            viewModel = CreateViewModel(
+                modRepository: repository,
+                modLibraryService: library,
+                modShieldResults: new CleanBagShieldResults(),
+                modDependencyCheckService: new StubModDependencyCheckService
+                {
+                    Results = [DependencyRecord(game.Id, modId, ModDependencyCheckStatus.Missing)]
+                });
+            viewModel.SelectedGame = new GameCardViewModel(game);
+
+            var imported = await viewModel.ImportModArchiveAsync(archivePath);
+
+            Assert.True(imported);
+            Assert.Equal(0, library.InstallCount);
+            Assert.Equal("NIEZAINSTALOWANY", Assert.Single(repository.Mods).Status);
+            Assert.Contains(viewModel.Notifications, notification =>
+                notification.Title == "Zablokowano aktywację moda"
+                && notification.Message.Contains("Fixture dependency is missing", StringComparison.Ordinal));
+        }
+        finally
+        {
+            viewModel?.StopModScanMonitor();
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task BatchModImportActivatesAfterAllArchivesAreSaved()
+    {
+        var root = CreateTemporaryDirectory();
+        MainWindowViewModel? viewModel = null;
+        try
+        {
+            var firstArchive = Path.Combine(root, "first.zip");
+            var secondArchive = Path.Combine(root, "dependency.zip");
+            await File.WriteAllTextAsync(firstArchive, "first archive");
+            await File.WriteAllTextAsync(secondArchive, "dependency archive");
+            var game = new Game { Name = "Fixture Game", InstallPath = root };
+            var firstModId = Guid.NewGuid();
+            var secondModId = Guid.NewGuid();
+            var repository = new StubModRepository();
+            var library = new StubModLibraryService
+            {
+                ImportResultFactory = path => new ModImportResult
+                {
+                    ModId = path == firstArchive ? firstModId : secondModId,
+                    Name = path == firstArchive ? "First mod" : "Dependency mod",
+                    ArchivePath = path,
+                    ArchiveSize = 7,
+                    Format = "ZIP",
+                    ModType = "Fixture",
+                    Status = "NIEZAINSTALOWANY",
+                    CopiedFiles = [],
+                    BackupFiles = []
+                },
+                InstallResultFactory = mod => ImportResult(mod, "AKTYWNY")
+            };
+            viewModel = CreateViewModel(
+                modRepository: repository,
+                modLibraryService: library,
+                modShieldResults: new CleanBagShieldResults(),
+                modDependencyCheckService: new StubModDependencyCheckService
+                {
+                    ResultsFactory = (checkedGame, mods) =>
+                        mods.Any(mod => mod.Id == secondModId)
+                            ? []
+                            : [DependencyRecord(
+                                checkedGame.Id,
+                                firstModId,
+                                ModDependencyCheckStatus.Missing)]
+                },
+                modConflictCheckService: new StubModConflictCheckService
+                {
+                    CurrentCheck = new ModConflictCheckRecord
+                    {
+                        GameId = game.Id,
+                        Status = ModConflictCheckStatus.Clean,
+                        CheckedAt = DateTimeOffset.UtcNow,
+                        Snapshot = "clean"
+                    }
+                });
+            viewModel.SelectedGame = new GameCardViewModel(game);
+            viewModel.OpenAddModModalCommand.Execute(viewModel.SelectedGame);
+            viewModel.QueueModArchive(firstArchive);
+            viewModel.QueueModArchive(secondArchive);
+
+            await viewModel.ConfirmModImportCommand.ExecuteAsync(null);
+
+            Assert.Equal(2, library.ImportCount);
+            Assert.Equal(2, library.InstallCount);
+            Assert.All(repository.Mods, mod => Assert.Equal("AKTYWNY", mod.Status));
+        }
+        finally
+        {
+            viewModel?.StopModScanMonitor();
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task OpeningModLibrarySchedulesConnectDetectionForExistingModsInBackground()
+    {
+        var root = CreateTemporaryDirectory();
+        MainWindowViewModel? viewModel = null;
+        try
+        {
+            var archivePath = Path.Combine(root, "existing-mod.zip");
+            await File.WriteAllTextAsync(archivePath, "archive");
+            var game = new Game { Name = "Fixture Game", InstallPath = root, EngineStatus = "GE" };
+            var mods = new StubModRepository();
+            var existingMod = new Mod
+            {
+                GameId = game.Id,
+                Name = "Existing mod",
+                Version = "1.0",
+                ArchivePath = archivePath
+            };
+            await mods.UpsertAsync(existingMod);
+            var connect = new RecordingConnectService(mods);
+            var backgroundTasks = new QueuedBackgroundTaskRunner();
+            viewModel = CreateViewModel(
+                modRepository: mods,
+                connectService: connect,
+                backgroundTaskRunner: backgroundTasks);
+
+            await viewModel.OpenModLibraryCommand.ExecuteAsync(new GameCardViewModel(game));
+
+            Assert.Equal(0, connect.FindMatchesCount);
+            Assert.Single(backgroundTasks.Queued);
+            await backgroundTasks.RunNextAsync();
+
+            Assert.Equal(1, connect.FindMatchesCount);
+            Assert.Equal(existingMod.Id, connect.LastInput!.ModId);
+        }
+        finally
+        {
+            viewModel?.StopModScanMonitor();
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("AKTYWNY", true, false, false)]
+    [InlineData("NIEZAINSTALOWANY", false, true, false)]
+    [InlineData("WYŁĄCZONY", false, false, true)]
+    [InlineData("BŁĄD", false, false, true)]
+    public void BagModIconUsesActualModStatusNotBagSelection(
+        string status, bool ready, bool download, bool repair)
+    {
+        var mod = new Mod { GameId = Guid.NewGuid(), Name = "Mod", Status = status };
+        var selection = new BagModSelectionViewModel(mod, isActive: false);
+
+        Assert.Equal(ready, selection.Icon.HasReadyIcon);
+        Assert.Equal(download, selection.Icon.HasDownloadIcon);
+        Assert.Equal(repair, selection.Icon.HasRepairIcon);
+
+        selection.IsActive = true;
+        Assert.Equal(ready, selection.Icon.HasReadyIcon);
+        Assert.Equal(download, selection.Icon.HasDownloadIcon);
+        Assert.Equal(repair, selection.Icon.HasRepairIcon);
+    }
+
     [Fact]
     public async Task VirusScan_MonitorsLegacyArchiveOutsideWarehouse()
     {
@@ -114,27 +1210,38 @@ public sealed class NavigationAndEngineTests
     [Fact]
     public async Task VirusScan_LoadsSelectedGameAndIgnoresLateResultsFromPreviousGame()
     {
-        var first = new GameCardViewModel(new Game { Name = "First", InstallPath = Path.GetTempPath() });
-        var second = new GameCardViewModel(new Game { Name = "Second", InstallPath = Path.GetTempPath() });
-        var empty = new GameCardViewModel(new Game { Name = "Empty", InstallPath = Path.GetTempPath() });
+        var first = new GameCardViewModel(new Game
+        {
+            Name = "First", InstallPath = Path.GetTempPath(), EngineStatus = "GE"
+        });
+        var second = new GameCardViewModel(new Game
+        {
+            Name = "Second", InstallPath = Path.GetTempPath(), EngineStatus = "GE"
+        });
+        var empty = new GameCardViewModel(new Game
+        {
+            Name = "Empty", InstallPath = Path.GetTempPath(), EngineStatus = "GE"
+        });
         var results = new StubModShieldResults(first.Id, second.Id);
         var viewModel = CreateViewModel(modRepository: new StubModRepository(), modShieldResults: results);
 
         Assert.Equal("BRAK DANYCH", viewModel.VirusScanProgressText);
         viewModel.SelectedGame = first;
+        Assert.False(viewModel.HasVirusScanData);
+        await viewModel.OpenModLibraryCommand.ExecuteAsync(first);
         await results.FirstStarted.Task.WaitAsync(TimeSpan.FromSeconds(2));
-        viewModel.SelectedGame = second;
+        await viewModel.OpenModLibraryCommand.ExecuteAsync(second);
         await WaitUntilAsync(() => viewModel.VirusScanProgressText == "50%", TimeSpan.FromSeconds(2));
         Assert.Equal(Color.Parse("#FF4F58"), Assert.IsType<SolidColorBrush>(viewModel.VirusScanRingBrush).Color);
         results.FirstResult.SetResult(new ModShieldSummary(1, 1, 0, 0, 0));
         await Task.Delay(50);
         Assert.Equal("50%", viewModel.VirusScanProgressText);
 
-        viewModel.SelectedGame = empty;
+        await viewModel.OpenModLibraryCommand.ExecuteAsync(empty);
         await WaitUntilAsync(() => viewModel.VirusScanStatus == "BRAK DANYCH", TimeSpan.FromSeconds(2));
         Assert.False(viewModel.HasVirusScanData);
         Assert.Equal("BRAK DANYCH", viewModel.VirusScanProgressText);
-        viewModel.StopModScanMonitor();
+        viewModel.CloseModLibraryCommand.Execute(null);
     }
 
     [Theory]
@@ -160,6 +1267,22 @@ public sealed class NavigationAndEngineTests
             Assert.Contains(nameof(card.HasDownloadIcon), changes);
             Assert.Contains(nameof(card.HasRepairIcon), changes);
         }
+    }
+
+    [Fact]
+    public void ModCardIcon_UsesSuppliedImageOnlyForRepairStatuses()
+    {
+        var root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../"));
+        var view = XDocument.Load(Path.Combine(root, "Relay.App", "Views", "ModIconView.axaml"));
+        XNamespace avalonia = "https://github.com/avaloniaui";
+        var repairIcon = Assert.Single(view.Descendants(avalonia + "Border"),
+            element => (string?)element.Attribute("IsVisible") == "{Binding HasRepairIcon}");
+        Assert.Contains(repairIcon.Descendants(avalonia + "ImageBrush"),
+            element => (string?)element.Attribute("Source") == "avares://Relay.App/Assets/mod-repair-icon.png");
+        Assert.Contains(view.Descendants(avalonia + "Viewbox"),
+            element => (string?)element.Attribute("IsVisible") == "{Binding HasReadyIcon}");
+        Assert.Contains(view.Descendants(avalonia + "Viewbox"),
+            element => (string?)element.Attribute("IsVisible") == "{Binding HasDownloadIcon}");
     }
 
     [Fact]
@@ -316,6 +1439,49 @@ public sealed class NavigationAndEngineTests
     }
 
     [Fact]
+    public async Task CheckActiveLoadOrder_NotRequiredUsesCompactSuccessState()
+    {
+        var repository = new StubModRepository();
+        var orderService = new StubModLoadOrderService();
+        var viewModel = CreateViewModel(
+            modRepository: repository,
+            modLoadOrderService: orderService);
+        var game = new GameCardViewModel(new Game
+        {
+            Id = Guid.NewGuid(),
+            Name = "Godot fixture",
+            InstallPath = Path.GetTempPath(),
+            EngineStatus = "GE"
+        });
+        var mod = new Mod
+        {
+            GameId = game.Id,
+            Name = "Single active mod",
+            Status = "AKTYWNY"
+        };
+        repository.Mods.Add(mod);
+        viewModel.Games.Add(game);
+        await viewModel.OpenModLibraryCommand.ExecuteAsync(game);
+        orderService.Result = new ModLoadOrderRecord
+        {
+            GameId = game.Id,
+            Engine = "GE",
+            Status = ModLoadOrderStatus.NotRequired,
+            PredictedModIds = [mod.Id],
+            Snapshot = "snapshot",
+            EvaluatedAt = DateTimeOffset.UtcNow
+        };
+
+        await viewModel.CheckActiveLoadOrderCommand.ExecuteAsync(null);
+
+        Assert.True(viewModel.IsLoadOrderModalOpen);
+        Assert.Equal("Sortowanie niewymagane", viewModel.LoadOrderResultTitle);
+        Assert.True(viewModel.IsLoadOrderNotRequired);
+        Assert.False(viewModel.IsLoadOrderWarningVisible);
+        Assert.Empty(viewModel.LoadOrderModalMods);
+    }
+
+    [Fact]
     public async Task ReverifyActiveMods_IncludesManagedLoaderWithoutShowingItAsAModCard()
     {
         var repository = new StubModRepository();
@@ -465,6 +1631,50 @@ public sealed class NavigationAndEngineTests
     }
 
     [Fact]
+    public async Task DependencyNotification_MessageIncludesEveryBlockingRequirement()
+    {
+        var gameId = Guid.NewGuid();
+        var modId = Guid.NewGuid();
+        var first = DependencyRecord(gameId, modId, ModDependencyCheckStatus.Missing).Results[0] with
+        {
+            TargetIdentifier = "Package-One",
+            RequiredVersion = "1.0.0"
+        };
+        var second = first with
+        {
+            TargetIdentifier = "Package-Two",
+            RequiredVersion = "2.0.0",
+            RawDeclaration = "Package-Two-2.0.0",
+            Source = "second-manifest"
+        };
+        var notification = new DependencyNotification
+        {
+            Id = "multiple-requirements",
+            GameId = gameId,
+            ModId = modId,
+            GameName = "Fixture Game",
+            ModName = "Fixture Mod",
+            Severity = DependencyNotificationSeverity.High,
+            Result = first,
+            Results = [first, second],
+            IsActive = true,
+            IsRead = false,
+            FirstSeenAt = DateTimeOffset.UtcNow,
+            UpdatedAt = DateTimeOffset.UtcNow
+        };
+        var viewModel = CreateViewModel(
+            dependencyNotifications: new StubDependencyNotificationService(notification));
+
+        await viewModel.InitializeAsync();
+
+        var item = Assert.Single(viewModel.Notifications);
+        Assert.Contains("Package-One", item.Message);
+        Assert.Contains("Package-Two", item.Message);
+        Assert.Contains("1.0.0", item.Message);
+        Assert.Contains("2.0.0", item.Message);
+    }
+
+    [Fact]
     public async Task IgnoreNotification_MarksOnlyTheChosenEntryReadWithoutRemovingOrOpeningIt()
     {
         var viewModel = CreateViewModel();
@@ -543,7 +1753,7 @@ public sealed class NavigationAndEngineTests
     }
 
     [Fact]
-    public async Task InstallMod_RequiresLoaderConsentAndThenExactFileReplacementConsent()
+    public async Task InstallMod_PreparesLoaderImmediatelyThenRequiresExactFileReplacementConsent()
     {
         var repository = new StubModRepository();
         var gameId = Guid.NewGuid();
@@ -580,6 +1790,14 @@ public sealed class NavigationAndEngineTests
                 },
                 ErrorMessage = null
             },
+            PreparedResult = new ModLoaderInstallResult
+            {
+                IsInstalled = false,
+                RequiresUserConfirmation = true,
+                RequiresFileReplacementConfirmation = true,
+                ExistingFiles = [existingFile],
+                ErrorMessage = "Confirm replacement."
+            },
             InstallResult = new ModLoaderInstallResult
             {
                 IsInstalled = false,
@@ -605,29 +1823,343 @@ public sealed class NavigationAndEngineTests
 
         await viewModel.InstallModCommand.ExecuteAsync(modCard);
         Assert.True(viewModel.IsLoaderConfirmationOpen);
-        Assert.Equal(0, loaderService.InstallCalls);
-
-        await viewModel.ConfirmLoaderInstallCommand.ExecuteAsync(null);
-
-        Assert.True(viewModel.IsLoaderConfirmationOpen);
         Assert.True(viewModel.IsLoaderReplacementConfirmation);
         Assert.Equal(existingFile, viewModel.LoaderExistingFilesText);
         Assert.Equal(1, loaderService.InstallCalls);
         Assert.Empty(loaderService.ConfirmedExistingFiles[0]);
+        Assert.False(loaderService.InstallationConfirmations[0]);
 
         loaderService.BlockUntilCancelled = true;
         loaderService.InstallStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        var replacementTask = viewModel.ConfirmLoaderInstallCommand.ExecuteAsync(null);
+        var installTask = viewModel.ConfirmLoaderInstallCommand.ExecuteAsync(null);
         await loaderService.InstallStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
         Assert.Equal(existingFile, Assert.Single(loaderService.ConfirmedExistingFiles[1]));
+        Assert.True(loaderService.InstallationConfirmations[1]);
         Assert.True(viewModel.IsLoaderInstallationInProgress);
 
         viewModel.CancelLoaderInstallCommand.Execute(null);
-        await replacementTask;
+        await installTask;
 
         Assert.False(viewModel.IsLoaderInstallationInProgress);
         Assert.Equal("Operacja anulowana", viewModel.LoaderConfirmationTitle);
         Assert.True(viewModel.IsLoaderConfirmationOpen);
+    }
+
+    [Fact]
+    public async Task InstallMod_PreparesLoaderBeforeAskingConsentEvenWithoutReplacementFiles()
+    {
+        var repository = new StubModRepository();
+        var gameId = Guid.NewGuid();
+        var mod = new Mod
+        {
+            Id = Guid.NewGuid(),
+            GameId = gameId,
+            Name = "BepInEx plugin",
+            ModType = "BepInEx Mod",
+            ArchivePath = Path.Combine(Path.GetTempPath(), "fixture.zip")
+        };
+        await repository.UpsertAsync(mod);
+        var loaderService = new StubModLoaderService
+        {
+            PreparationResult = new ModLoaderPreparationResult
+            {
+                IsLoaderMod = true,
+                Plan = new ModLoaderInstallPlan
+                {
+                    GameId = gameId,
+                    ModId = mod.Id,
+                    Loader = ManagedModLoader.BepInEx,
+                    Version = "5.4.0",
+                    AssetName = "BepInEx_win_x64.zip",
+                    AssetUrl = "https://github.com/BepInEx/BepInEx/releases/download/v5.4.0/BepInEx.zip",
+                    AssetSha256 = new string('a', 64),
+                    AssetSize = 10,
+                    Runtime = "Mono",
+                    Architecture = "x64",
+                    UnityVersion = "2022.3",
+                    IsPrerelease = false,
+                    ReplacesExistingLoader = false
+                },
+                ErrorMessage = null
+            },
+            PreparedResult = new ModLoaderInstallResult
+            {
+                IsInstalled = false,
+                RequiresUserConfirmation = true,
+                RequiresFileReplacementConfirmation = false,
+                ErrorMessage = "Prepared and scanned."
+            },
+            InstallResult = new ModLoaderInstallResult
+            {
+                IsInstalled = false,
+                RequiresFileReplacementConfirmation = false,
+                ErrorMessage = "Not installed."
+            }
+        };
+        var viewModel = CreateViewModel(
+            modRepository: repository,
+            modLibraryService: new StubModLibraryService(),
+            modLoaderService: loaderService);
+        var game = new GameCardViewModel(new Game
+        {
+            Id = gameId,
+            Name = "Unity fixture",
+            InstallPath = Path.GetTempPath(),
+            EngineStatus = "UN"
+        });
+        viewModel.Games.Add(game);
+        await viewModel.OpenModLibraryCommand.ExecuteAsync(game);
+        var modCard = Assert.Single(viewModel.ModLibraryItems);
+
+        await viewModel.InstallModCommand.ExecuteAsync(modCard);
+
+        Assert.True(viewModel.IsLoaderConfirmationOpen);
+        Assert.False(viewModel.IsLoaderReplacementConfirmation);
+        Assert.Equal("Zainstaluj loader", viewModel.LoaderConfirmationActionText);
+        Assert.Equal(1, loaderService.InstallCalls);
+        Assert.False(loaderService.InstallationConfirmations[0]);
+        Assert.False(viewModel.IsLoaderInstallationInProgress);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task StartupRecoveryBlocksFileOperationsUntilRecoveryIsVerified(bool rollbackCompleted)
+    {
+        var repository = new StubModRepository();
+        var gameId = Guid.NewGuid();
+        var mod = new Mod
+        {
+            Id = Guid.NewGuid(),
+            GameId = gameId,
+            Name = "Startup recovery fixture",
+            ArchivePath = Path.Combine(Path.GetTempPath(), "startup-recovery.zip")
+        };
+        await repository.UpsertAsync(mod);
+
+        var recovery = new TaskCompletionSource<IReadOnlyList<ModInstallRecoveryResult>>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var recoveryStarted = new TaskCompletionSource<bool>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var library = new StubModLibraryService
+        {
+            RecoveryTask = recovery.Task,
+            RecoveryStarted = recoveryStarted
+        };
+        var viewModel = CreateViewModel(
+            modRepository: repository,
+            modLibraryService: library);
+        var game = new GameCardViewModel(new Game
+        {
+            Id = gameId,
+            Name = "Startup recovery fixture",
+            InstallPath = Path.GetTempPath(),
+            EngineStatus = "UN"
+        });
+        viewModel.Games.Add(game);
+        await viewModel.OpenModLibraryCommand.ExecuteAsync(game);
+
+        var initialization = viewModel.InitializeAsync();
+        await recoveryStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.False(viewModel.IsStartupRecoveryComplete);
+        await viewModel.InstallModCommand.ExecuteAsync(Assert.Single(viewModel.ModLibraryItems));
+        Assert.Equal(0, library.InstallCount);
+        Assert.Contains(
+            viewModel.Notifications,
+            notification => notification.OperationReason?.Contains(
+                "odzyskiwania operacji startowych",
+                StringComparison.OrdinalIgnoreCase) == true);
+
+        recovery.SetResult(rollbackCompleted
+            ? []
+            : [
+                new ModInstallRecoveryResult
+                {
+                    TransactionId = Guid.NewGuid(),
+                    GameId = gameId,
+                    ModName = mod.Name,
+                    RollbackCompleted = false,
+                    Description = "Fixture rollback failure."
+                }
+            ]);
+        await initialization.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(rollbackCompleted, viewModel.IsStartupRecoveryComplete);
+    }
+
+    [Fact]
+    public async Task StartupSafeScanRecoveryFailureKeepsFileOperationsBlocked()
+    {
+        var gameRepository = new StubGameRepository();
+        var game = new Game
+        {
+            Name = "Synthetic unresolved recovery",
+            InstallPath = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")),
+            EngineStatus = "GE"
+        };
+        await gameRepository.UpsertAsync(game);
+        var repository = new StubModRepository();
+        await repository.UpsertAsync(new Mod
+        {
+            GameId = game.Id,
+            Name = "Synthetic mod",
+            Status = "WYŁĄCZONY"
+        });
+        var library = new StubModLibraryService();
+        var safeScan = new FailingSafeScanService();
+        var viewModel = CreateViewModel(
+            repository: gameRepository,
+            modRepository: repository,
+            modLibraryService: library,
+            safeScan: safeScan);
+
+        await viewModel.InitializeAsync();
+        await viewModel.OpenModLibraryCommand.ExecuteAsync(viewModel.Games.Single());
+        await viewModel.InstallModCommand.ExecuteAsync(Assert.Single(viewModel.ModLibraryItems));
+
+        Assert.False(viewModel.IsStartupRecoveryComplete);
+        Assert.True(viewModel.HasStartupRecoveryStatus);
+        Assert.Contains("wymaga uwagi", viewModel.StartupRecoveryStatus, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(0, library.InstallCount);
+        Assert.Equal(0, library.RecoveryCount);
+        Assert.Contains(
+            viewModel.Notifications,
+            notification => notification.VerificationCode == "SafeScanRecovery");
+    }
+
+    [Fact]
+    public async Task StartupSafeScanRecoveryShowsProgressBlocksWritesAndRefreshesOpenModCards()
+    {
+        var gameRepository = new StubGameRepository();
+        var game = new Game
+        {
+            Name = "Synthetic recovery game",
+            InstallPath = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")),
+            EngineStatus = "GE"
+        };
+        await gameRepository.UpsertAsync(game);
+        var repository = new StubModRepository();
+        var mod = new Mod
+        {
+            GameId = game.Id,
+            Name = "Synthetic mod",
+            Status = "WYŁĄCZONY"
+        };
+        await repository.UpsertAsync(mod);
+
+        var library = new StubModLibraryService();
+        var safeScan = new DeferredSafeScanService();
+        var viewModel = CreateViewModel(
+            repository: gameRepository,
+            modRepository: repository,
+            modLibraryService: library,
+            safeScan: safeScan);
+        var initialization = viewModel.InitializeAsync();
+        try
+        {
+            await safeScan.RecoveryStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+            Assert.False(viewModel.IsStartupRecoveryComplete);
+            Assert.True(viewModel.HasStartupRecoveryStatus);
+            Assert.Contains("Sprawdzanie odzyskiwania", viewModel.StartupRecoveryStatus);
+
+            await viewModel.OpenModLibraryCommand.ExecuteAsync(viewModel.Games.Single());
+            var modCard = Assert.Single(viewModel.ModLibraryItems);
+            await viewModel.InstallModCommand.ExecuteAsync(modCard);
+            Assert.Equal(0, library.InstallCount);
+
+            await repository.UpsertAsync(mod with { Status = "AKTYWNY" });
+            safeScan.CompleteRecovery();
+            await initialization.WaitAsync(TimeSpan.FromSeconds(5));
+
+            Assert.True(viewModel.IsStartupRecoveryComplete);
+            Assert.False(viewModel.HasStartupRecoveryStatus);
+            Assert.Equal("AKTYWNY", modCard.Status);
+        }
+        finally
+        {
+            safeScan.CompleteRecovery();
+            viewModel.StopModScanMonitor();
+        }
+    }
+
+    [Fact]
+    public async Task InstallMod_DoesNotOpenConfirmationWhileLoaderIsBeingPrepared()
+    {
+        var repository = new StubModRepository();
+        var gameId = Guid.NewGuid();
+        var mod = new Mod
+        {
+            Id = Guid.NewGuid(),
+            GameId = gameId,
+            Name = "BepInEx plugin",
+            ModType = "BepInEx Mod",
+            ArchivePath = Path.Combine(Path.GetTempPath(), "fixture.zip")
+        };
+        await repository.UpsertAsync(mod);
+        var loaderService = new StubModLoaderService
+        {
+            PreparationResult = new ModLoaderPreparationResult
+            {
+                IsLoaderMod = true,
+                Plan = new ModLoaderInstallPlan
+                {
+                    GameId = gameId,
+                    ModId = mod.Id,
+                    Loader = ManagedModLoader.BepInEx,
+                    Version = "5.4.0",
+                    AssetName = "BepInEx_win_x64.zip",
+                    AssetUrl = "https://github.com/BepInEx/BepInEx/releases/download/v5.4.0/BepInEx.zip",
+                    AssetSha256 = new string('a', 64),
+                    AssetSize = 10,
+                    Runtime = "Mono",
+                    Architecture = "x64",
+                    UnityVersion = "2022.3",
+                    IsPrerelease = false,
+                    ReplacesExistingLoader = false
+                },
+                ErrorMessage = null
+            },
+            PreparedResult = new ModLoaderInstallResult
+            {
+                IsInstalled = false,
+                RequiresUserConfirmation = true,
+                RequiresFileReplacementConfirmation = false
+            },
+            InstallResult = new ModLoaderInstallResult
+            {
+                IsInstalled = false,
+                RequiresFileReplacementConfirmation = false
+            },
+            BlockUntilCancelled = true
+        };
+        var viewModel = CreateViewModel(
+            modRepository: repository,
+            modLibraryService: new StubModLibraryService(),
+            modLoaderService: loaderService);
+        var game = new GameCardViewModel(new Game
+        {
+            Id = gameId,
+            Name = "Unity fixture",
+            InstallPath = Path.GetTempPath(),
+            EngineStatus = "UN"
+        });
+        viewModel.Games.Add(game);
+        await viewModel.OpenModLibraryCommand.ExecuteAsync(game);
+        var modCard = Assert.Single(viewModel.ModLibraryItems);
+
+        var preparationTask = viewModel.InstallModCommand.ExecuteAsync(modCard);
+        await loaderService.InstallStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.True(viewModel.IsLoaderPreparing);
+        Assert.False(viewModel.IsLoaderConfirmationOpen);
+        Assert.False(Assert.Single(loaderService.InstallationConfirmations));
+        viewModel.CancelLoaderInstallCommand.Execute(null);
+        await preparationTask;
+
+        Assert.False(viewModel.IsLoaderPreparing);
+        Assert.False(viewModel.IsLoaderInstallationInProgress);
+        Assert.False(viewModel.IsLoaderConfirmationOpen);
     }
 
     [Fact]
@@ -1012,6 +2544,133 @@ public sealed class NavigationAndEngineTests
         Assert.Contains(viewModel.Notifications, item => item.Title == "Usunięto mod i wyłączono zależne");
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task DeleteSelectedMod_PreservesRecordWhenArchiveCannotBeStaged(bool archiveExists)
+    {
+        var archivePath = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.zip");
+        if (archiveExists)
+            await File.WriteAllTextAsync(archivePath, "archive");
+        try
+        {
+            var game = new Game { Name = "Dependency Game", InstallPath = Path.GetTempPath() };
+            var target = new Mod
+            {
+                GameId = game.Id,
+                Name = "Shared library",
+                Status = "NIEZAINSTALOWANY",
+                ArchivePath = archivePath
+            };
+            var repository = new StubModRepository();
+            repository.Mods.Add(target);
+            var games = new StubGameRepository();
+            await games.UpsertAsync(game);
+            var warehouse = new StubModWarehouseService { ReturnNullOnStage = true };
+            var library = new StubModLibraryService { DisableResult = ImportResult(target, "WYŁĄCZONY") };
+            var viewModel = CreateViewModel(
+                repository: games,
+                modRepository: repository,
+                modWarehouse: warehouse,
+                modLibraryService: library,
+                modDependencyGraphService: new StubModDependencyGraphService());
+            viewModel.SelectedGame = new GameCardViewModel(game);
+            viewModel.SelectedModCard = new ModCardViewModel(target);
+
+            await viewModel.DeleteSelectedModCommand.ExecuteAsync(null);
+
+            Assert.Contains(repository.Mods, mod => mod.Id == target.Id);
+            Assert.Equal(archiveExists, File.Exists(archivePath));
+            Assert.Equal(target.Id, Assert.Single(warehouse.StagedModIds));
+            Assert.Equal(0, warehouse.CommitCount);
+            Assert.Contains(viewModel.Notifications, item =>
+                item.Title == "Cofnięto operację z powodu błędu"
+                && item.Message.Contains("archiwum moda", StringComparison.OrdinalIgnoreCase));
+        }
+        finally
+        {
+            File.Delete(archivePath);
+        }
+    }
+
+    [Fact]
+    public async Task DeleteSelectedMod_RestoresStagedFolderWhenRecordedArchiveIsOutsideIt()
+    {
+        var archivePath = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.zip");
+        await File.WriteAllTextAsync(archivePath, "archive");
+        try
+        {
+            var game = new Game { Name = "Dependency Game", InstallPath = Path.GetTempPath() };
+            var target = new Mod
+            {
+                GameId = game.Id,
+                Name = "Shared library",
+                Status = "NIEZAINSTALOWANY",
+                ArchivePath = archivePath
+            };
+            var repository = new StubModRepository();
+            repository.Mods.Add(target);
+            var games = new StubGameRepository();
+            await games.UpsertAsync(game);
+            var warehouse = new StubModWarehouseService();
+            var library = new StubModLibraryService { DisableResult = ImportResult(target, "WYŁĄCZONY") };
+            var viewModel = CreateViewModel(
+                repository: games,
+                modRepository: repository,
+                modWarehouse: warehouse,
+                modLibraryService: library,
+                modDependencyGraphService: new StubModDependencyGraphService());
+            viewModel.SelectedGame = new GameCardViewModel(game);
+            viewModel.SelectedModCard = new ModCardViewModel(target);
+
+            await viewModel.DeleteSelectedModCommand.ExecuteAsync(null);
+
+            Assert.Contains(repository.Mods, mod => mod.Id == target.Id);
+            Assert.True(File.Exists(archivePath));
+            Assert.Equal(target.Id, Assert.Single(warehouse.StagedModIds));
+            Assert.Equal(1, warehouse.RestoreCount);
+            Assert.Equal(0, warehouse.CommitCount);
+            Assert.Contains(viewModel.Notifications, item =>
+                item.Title == "Cofnięto operację z powodu błędu"
+                && item.Message.Contains("zabezpieczonym katalogu", StringComparison.OrdinalIgnoreCase));
+        }
+        finally
+        {
+            File.Delete(archivePath);
+        }
+    }
+
+    [Fact]
+    public async Task DeleteSelectedMod_DeletesWhenRecordedArchiveIsInStagedFolder()
+    {
+        var game = new Game { Name = "Dependency Game", InstallPath = Path.GetTempPath() };
+        var target = new Mod { GameId = game.Id, Name = "Shared library", Status = "NIEZAINSTALOWANY" };
+        var warehouse = new StubModWarehouseService();
+        target = target with
+        {
+            ArchivePath = Path.Combine(warehouse.EnsureModFolder(game, target), "source", "archive.zip")
+        };
+        var repository = new StubModRepository();
+        repository.Mods.Add(target);
+        var games = new StubGameRepository();
+        await games.UpsertAsync(game);
+        var library = new StubModLibraryService { DisableResult = ImportResult(target, "WYŁĄCZONY") };
+        var viewModel = CreateViewModel(
+            repository: games,
+            modRepository: repository,
+            modWarehouse: warehouse,
+            modLibraryService: library,
+            modDependencyGraphService: new StubModDependencyGraphService());
+        viewModel.SelectedGame = new GameCardViewModel(game);
+        viewModel.SelectedModCard = new ModCardViewModel(target);
+
+        await viewModel.DeleteSelectedModCommand.ExecuteAsync(null);
+
+        Assert.DoesNotContain(repository.Mods, mod => mod.Id == target.Id);
+        Assert.Equal(target.Id, Assert.Single(warehouse.StagedModIds));
+        Assert.Equal(1, warehouse.CommitCount);
+    }
+
     [Fact]
     public async Task DeleteSelectedMod_RollsBackArchiveRecordAndDeploymentsWhenCommitFails()
     {
@@ -1122,6 +2781,215 @@ public sealed class NavigationAndEngineTests
         var notification = Assert.Single(viewModel.Notifications);
         Assert.Equal("Zablokowano aktywację moda", notification.Title);
         Assert.Contains("Fixture dependency is missing", notification.Message);
+    }
+
+    [Fact]
+    public async Task InstallMod_PreemptsBackgroundAndReleasesGateWhileBlockedDependencyLookupRuns()
+    {
+        var game = new Game { Name = "Dependency Game", InstallPath = Path.GetTempPath() };
+        var mod = new Mod { GameId = game.Id, Name = "Candidate mod" };
+        var repository = new StubModRepository();
+        repository.Mods.Add(mod);
+        var games = new StubGameRepository();
+        await games.UpsertAsync(game);
+        var record = DependencyRecord(game.Id, mod.Id, ModDependencyCheckStatus.Missing);
+        var check = new StubModDependencyCheckService { Results = [record] };
+        var service = new StubDependencyNotificationService(new DependencyNotification
+        {
+            Id = "pending", GameId = game.Id, ModId = mod.Id, GameName = game.Name, ModName = mod.Name,
+            Result = record.Results[0], Results = record.Results, Severity = DependencyNotificationSeverity.High,
+            IsActive = true, IsRead = false, IsSearchingDependencies = true,
+            FirstSeenAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow
+        }) { EnrichmentRelease = new(TaskCreationOptions.RunContinuationsAsynchronously) };
+        var runner = new QueuedBackgroundTaskRunner();
+        var operations = new Relay.Infrastructure.Storage.GameOperationState();
+        Assert.True(operations.TryBeginVerification(game.Id, default, out var verification));
+        using var background = verification!;
+        var library = new StubModLibraryService();
+        var viewModel = CreateViewModel(
+            repository: games, modRepository: repository, modLibraryService: library,
+            modDependencyCheckService: check, dependencyNotifications: service,
+            backgroundTaskRunner: runner, gameOperations: operations);
+        viewModel.SelectedGame = new GameCardViewModel(game);
+
+        await viewModel.InstallModCommand.ExecuteAsync(new ModCardViewModel(mod)).WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.True(background.CancellationToken.IsCancellationRequested);
+        Assert.False(operations.IsOperationInProgress(game.Id));
+        Assert.Equal(0, library.InstallCount);
+        var lookup = runner.RunNextAsync();
+        await service.EnrichmentStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.True(operations.TryBeginOperation(game.Id, out var nextCheck));
+        nextCheck!.Dispose();
+        service.EnrichmentRelease.SetResult();
+        await lookup.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.False(operations.IsOperationInProgress(game.Id));
+        Assert.DoesNotContain(viewModel.Notifications, notification => notification.Title == "Operacja wstrzymana");
+        viewModel.StopBackgroundVerification();
+    }
+
+    [Fact]
+    public async Task ApplyConflictResolution_WhenGameIsBusy_ShowsReasonAndKeepsDialogOpen()
+    {
+        var game = new Game { Name = "Conflict Game", InstallPath = Path.GetTempPath() };
+        var keep = new Mod { GameId = game.Id, Name = "Keep mod", Status = "AKTYWNY" };
+        var disable = new Mod { GameId = game.Id, Name = "Disable mod", Status = "AKTYWNY" };
+        var repository = new StubModRepository();
+        repository.Mods.AddRange([keep, disable]);
+        var games = new StubGameRepository();
+        await games.UpsertAsync(game);
+        var conflict = new ModConflictCheckFinding
+        {
+            EdgeId = Guid.NewGuid(),
+            ModIds = [keep.Id, disable.Id],
+            State = ModConflictState.DeclaredConflict,
+            Reason = "Fixture conflict",
+            Severity = ModConflictSeverity.Medium,
+            Confidence = ModConflictConfidence.High,
+            Source = "Fixture",
+            Scope = ModConflictScope.Current,
+            IsActiveConflict = true
+        };
+        var notification = new RelayNotification(
+            "Konflikt modów",
+            "Fixture conflict",
+            DateTimeOffset.UtcNow,
+            keep.Name)
+        {
+            Conflict = conflict,
+            VerificationGameId = game.Id
+        };
+        var operations = new Relay.Infrastructure.Storage.GameOperationState();
+        using var busyOperation = operations.BeginOperation(game.Id);
+        var viewModel = CreateViewModel(
+            repository: games,
+            modRepository: repository,
+            modConflictCheckService: new StubModConflictCheckService(),
+            gameOperations: operations);
+        var propertyChanges = new List<string?>();
+        viewModel.PropertyChanged += (_, args) => propertyChanges.Add(args.PropertyName);
+
+        await viewModel.SelectNotificationCommand.ExecuteAsync(notification);
+        viewModel.SetNotificationsOpen(false);
+
+        Assert.False(viewModel.IsNotificationsOpen);
+        Assert.NotNull(viewModel.SelectedNotification);
+        await viewModel.ApplyConflictResolutionCommand.ExecuteAsync(null);
+
+        Assert.True(viewModel.IsConflictResolutionModalOpen);
+        Assert.Contains(nameof(viewModel.IsConflictResolutionModalOpen), propertyChanges);
+        Assert.False(viewModel.IsNotificationsOpen);
+        Assert.Contains("inna operacja", viewModel.ConflictResolutionStatusMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.True(operations.IsOperationInProgress(game.Id));
+    }
+
+    [Fact]
+    public async Task ApplyConflictResolution_WhenOperationGateIsUnavailable_FailsClosed()
+    {
+        var game = new Game { Name = "Conflict Game", InstallPath = Path.GetTempPath() };
+        var keep = new Mod { GameId = game.Id, Name = "Keep mod", Status = "AKTYWNY" };
+        var disable = new Mod { GameId = game.Id, Name = "Disable mod", Status = "AKTYWNY" };
+        var repository = new StubModRepository();
+        repository.Mods.AddRange([keep, disable]);
+        var games = new StubGameRepository();
+        await games.UpsertAsync(game);
+        var conflict = new ModConflictCheckFinding
+        {
+            EdgeId = Guid.NewGuid(),
+            ModIds = [keep.Id, disable.Id],
+            State = ModConflictState.DeclaredConflict,
+            Reason = "Fixture conflict",
+            Severity = ModConflictSeverity.Medium,
+            Confidence = ModConflictConfidence.High,
+            Source = "Fixture",
+            Scope = ModConflictScope.Current,
+            IsActiveConflict = true
+        };
+        var notification = new RelayNotification(
+            "Konflikt modów",
+            "Fixture conflict",
+            DateTimeOffset.UtcNow,
+            keep.Name)
+        {
+            Conflict = conflict,
+            VerificationGameId = game.Id
+        };
+        var conflictService = new StubModConflictCheckService();
+        var viewModel = CreateViewModel(
+            repository: games,
+            modRepository: repository,
+            modConflictCheckService: conflictService);
+
+        await viewModel.SelectNotificationCommand.ExecuteAsync(notification);
+        await viewModel.ApplyConflictResolutionCommand.ExecuteAsync(null);
+
+        Assert.True(viewModel.IsConflictResolutionModalOpen);
+        Assert.Contains("bramka operacji", viewModel.ConflictResolutionStatusMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.Null(conflictService.AppliedPlan);
+        Assert.Equal("AKTYWNY", Assert.Single(repository.Mods, mod => mod.Id == disable.Id).Status);
+    }
+
+    [Fact]
+    public async Task ApplyConflictResolution_UsesOnlyOtherActiveMembersOfCurrentConfirmedFinding()
+    {
+        var game = new Game { Name = "Conflict Game", InstallPath = Path.GetTempPath() };
+        var keep = new Mod { GameId = game.Id, Name = "Keep mod", Status = "AKTYWNY" };
+        var disable = new Mod { GameId = game.Id, Name = "Disable mod", Status = "AKTYWNY" };
+        var inactive = new Mod { GameId = game.Id, Name = "Inactive mod", Status = "WYŁĄCZONY" };
+        var repository = new StubModRepository();
+        repository.Mods.AddRange([keep, disable, inactive]);
+        var games = new StubGameRepository();
+        await games.UpsertAsync(game);
+        var conflict = new ModConflictCheckFinding
+        {
+            EdgeId = Guid.NewGuid(),
+            ModIds = [keep.Id, disable.Id, inactive.Id],
+            State = ModConflictState.DeclaredConflict,
+            Reason = "Fixture conflict",
+            Severity = ModConflictSeverity.Medium,
+            Confidence = ModConflictConfidence.High,
+            Source = "Fixture",
+            Scope = ModConflictScope.Mixed,
+            IsActiveConflict = true
+        };
+        var notification = new RelayNotification(
+            "Konflikt modów",
+            "Fixture conflict",
+            DateTimeOffset.UtcNow,
+            keep.Name)
+        {
+            Conflict = conflict,
+            VerificationGameId = game.Id
+        };
+        var check = new StubModConflictCheckService
+        {
+            ApplyCallback = _ => repository.UpsertAsync(disable with { Status = "WYŁĄCZONY" }),
+            CurrentCheck = new ModConflictCheckRecord
+            {
+                GameId = game.Id,
+                Status = ModConflictCheckStatus.Confirmed,
+                Findings = [conflict],
+                CheckedAt = DateTimeOffset.UtcNow,
+                Snapshot = "current"
+            }
+        };
+        var dependencyCheck = new StubModDependencyCheckService();
+        var viewModel = CreateViewModel(
+            repository: games,
+            modRepository: repository,
+            modLibraryService: new StubModLibraryService(),
+            modDependencyCheckService: dependencyCheck,
+            modConflictCheckService: check,
+            gameOperations: new Relay.Infrastructure.Storage.GameOperationState());
+
+        await viewModel.SelectNotificationCommand.ExecuteAsync(notification);
+        await viewModel.ApplyConflictResolutionCommand.ExecuteAsync(null);
+
+        Assert.NotNull(check.AppliedPlan);
+        Assert.Equal(keep.Id, check.AppliedPlan.KeepModId);
+        Assert.Equal([disable.Id], check.AppliedPlan.DisableModIds);
+        Assert.Equal("WYŁĄCZONY", Assert.Single(
+            dependencyCheck.CheckedMods, mod => mod.Id == disable.Id).Status);
+        Assert.False(viewModel.IsConflictResolutionModalOpen);
     }
 
     [Fact]
@@ -1577,6 +3445,80 @@ public sealed class NavigationAndEngineTests
     }
 
     [Fact]
+    public void EngineIdleDescriptionIdentifiesDoubleClickAsDemonstration()
+    {
+        var viewModel = CreateViewModel();
+
+        Assert.Equal(RelayEngineState.Idle, viewModel.EngineState);
+        Assert.Contains("Dwukrotne kliknięcie uruchamia demonstrację", viewModel.EngineDescription);
+    }
+
+    [Fact]
+    public async Task ClosingModLibraryCancelsInFlightRunningGameCheck()
+    {
+        var detector = new BlockingRunningGameDetector();
+        var viewModel = CreateViewModel(runningGameDetector: detector);
+        await viewModel.OpenModLibraryCommand.ExecuteAsync(new GameCardViewModel(new Game
+        {
+            Id = Guid.NewGuid(),
+            Name = "Fixture",
+            InstallPath = Path.GetTempPath(),
+            EngineStatus = "GE"
+        }));
+        var token = await detector.Started.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        try
+        {
+            viewModel.CloseModLibraryCommand.Execute(null);
+            Assert.True(token.IsCancellationRequested);
+            await detector.Finished.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        }
+        finally
+        {
+            detector.Release();
+            viewModel.StopRunningGameMonitor();
+        }
+    }
+
+    [Fact]
+    public async Task ShieldFileWatcherTracksVisibleEnginePanelAcrossLibraryNavigation()
+    {
+        var root = CreateTemporaryDirectory();
+        var warehouse = new ModWarehouseService(new AppDataPaths(root));
+        var viewModel = CreateViewModel(
+            modRepository: new StubModRepository(),
+            modWarehouse: warehouse,
+            modShieldResults: new CleanBagShieldResults());
+        var watcherField = typeof(MainWindowViewModel).GetField(
+            "_modScanWatcher",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+
+        try
+        {
+            await viewModel.OpenModLibraryCommand.ExecuteAsync(new GameCardViewModel(new Game
+            {
+                Id = Guid.NewGuid(),
+                Name = "Fixture",
+                InstallPath = Path.GetTempPath(),
+                EngineStatus = "GE"
+            }));
+
+            Assert.NotNull(watcherField.GetValue(viewModel));
+            viewModel.CloseModLibraryCommand.Execute(null);
+            Assert.NotNull(watcherField.GetValue(viewModel));
+
+            viewModel.NavigateToSettingsCommand.Execute(null);
+            Assert.Null(watcherField.GetValue(viewModel));
+        }
+        finally
+        {
+            viewModel.CloseModLibraryCommand.Execute(null);
+            viewModel.StopModScanMonitor();
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task EngineDemo_ProgressesThroughCompletionThenReturnsToIdle()
     {
         var viewModel = CreateViewModel(
@@ -1821,6 +3763,107 @@ public sealed class NavigationAndEngineTests
     }
 
     [Fact]
+    public void NotificationsPopup_HidesReadItemsOnNextOpenButRetainsFindings()
+    {
+        var viewModel = CreateViewModel();
+        var first = new RelayNotification("First", "Details", DateTimeOffset.UtcNow);
+        var second = new RelayNotification("Second", "Details", DateTimeOffset.UtcNow);
+        viewModel.Notifications.Add(first);
+        viewModel.Notifications.Add(second);
+
+        viewModel.SetNotificationsOpen(true);
+        viewModel.SelectNotificationCommand.Execute(first);
+        Assert.Equal(2, viewModel.NotificationsForPopup.Count);
+        viewModel.SetNotificationsOpen(false);
+
+        viewModel.SetNotificationsOpen(true);
+
+        Assert.Same(second, Assert.Single(viewModel.NotificationsForPopup));
+        Assert.Equal(2, viewModel.Notifications.Count);
+        var retained = Assert.Single(viewModel.Notifications,
+            notification => notification.NotificationId == first.NotificationId);
+        Assert.True(retained.IsRead);
+    }
+
+    [Fact]
+    public async Task ClearAllNotifications_ClearsPopupAndBadgeWithoutResolvingSavedFindings()
+    {
+        var gameId = Guid.NewGuid();
+        var modId = Guid.NewGuid();
+        var dependency = new DependencyNotification
+        {
+            Id = "clear-dependency", GameId = gameId, ModId = modId,
+            GameName = "Game", ModName = "Mod", Severity = DependencyNotificationSeverity.High,
+            Result = DependencyRecord(gameId, modId, ModDependencyCheckStatus.Missing).Results[0],
+            IsActive = true, IsRead = false,
+            FirstSeenAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow
+        };
+        var service = new StubDependencyNotificationService(dependency);
+        var viewModel = CreateViewModel(dependencyNotifications: service);
+        await viewModel.InitializeAsync();
+        viewModel.SetNotificationsOpen(true);
+        viewModel.Notifications.Add(new RelayNotification("Local", "Details", DateTimeOffset.UtcNow));
+
+        await viewModel.ClearAllNotificationsCommand.ExecuteAsync(null);
+
+        Assert.Empty(viewModel.NotificationsForPopup);
+        Assert.Equal(0, viewModel.UnreadNotificationCount);
+        Assert.All(viewModel.Notifications, notification => Assert.True(notification.IsRead));
+        var saved = Assert.Single(await service.GetAllAsync());
+        Assert.True(saved.IsRead);
+        Assert.True(saved.IsActive);
+        Assert.Equal(ModDependencyCheckStatus.Missing, saved.Result!.Status);
+
+        var reopened = CreateViewModel(dependencyNotifications: service);
+        await reopened.InitializeAsync();
+        reopened.SetNotificationsOpen(true);
+        Assert.Empty(reopened.NotificationsForPopup);
+        Assert.True(Assert.Single(reopened.Notifications).Dependency!.IsActive);
+    }
+
+    [Fact]
+    public async Task ClearAllNotifications_FailedAcknowledgementRemainsVisibleAndReportsFailure()
+    {
+        var gameId = Guid.NewGuid();
+        var modId = Guid.NewGuid();
+        var dependency = new DependencyNotification
+        {
+            Id = "changed", GameId = gameId, ModId = modId,
+            GameName = "Game", ModName = "Mod", Severity = DependencyNotificationSeverity.High,
+            Result = DependencyRecord(gameId, modId, ModDependencyCheckStatus.Missing).Results[0],
+            IsActive = true, IsRead = false,
+            FirstSeenAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow
+        };
+        var service = new StubDependencyNotificationService(dependency) { RejectAcknowledgement = true };
+        var viewModel = CreateViewModel(dependencyNotifications: service);
+        await viewModel.InitializeAsync();
+        viewModel.SetNotificationsOpen(true);
+
+        await viewModel.ClearAllNotificationsCommand.ExecuteAsync(null);
+
+        Assert.Contains(viewModel.NotificationsForPopup, notification => notification.Dependency?.Id == dependency.Id);
+        Assert.Contains(viewModel.NotificationsForPopup,
+            notification => notification.Title == "Nie udało się usunąć wszystkich powiadomień");
+        Assert.False((await service.GetAllAsync())[0].IsRead);
+    }
+
+    [Fact]
+    public async Task ClearAllNotifications_NewUnreadVersionOfFindingIsVisible()
+    {
+        var viewModel = CreateViewModel();
+        var notification = new RelayNotification("First", "Details", DateTimeOffset.UtcNow);
+        viewModel.Notifications.Add(notification);
+        viewModel.SetNotificationsOpen(true);
+        await viewModel.ClearAllNotificationsCommand.ExecuteAsync(null);
+        Assert.Empty(viewModel.NotificationsForPopup);
+
+        viewModel.Notifications[0] = notification with { Message = "New details", IsRead = false };
+
+        Assert.Single(viewModel.NotificationsForPopup);
+        Assert.Equal(1, viewModel.UnreadNotificationCount);
+    }
+
+    [Fact]
     public void NotificationBadge_IdenticalNotificationsAreReadIndividually()
     {
         var viewModel = CreateViewModel();
@@ -1834,6 +3877,105 @@ public sealed class NavigationAndEngineTests
         Assert.False(viewModel.Notifications[0].IsRead);
         Assert.True(viewModel.Notifications[1].IsRead);
         Assert.Equal(1, viewModel.UnreadNotificationCount);
+    }
+
+    [Fact]
+    public void UpdateNotificationDetailsUseWideCardAndDoNothingKeepsTheFinding()
+    {
+        var viewModel = CreateViewModel();
+        var update = new ModUpdateNotification
+        {
+            Id = "update-1",
+            GameId = Guid.NewGuid(),
+            ModId = Guid.NewGuid(),
+            GameName = "Test game",
+            ModName = "Better Combat",
+            Platform = ConnectPlatform.NexusMods,
+            SourceSignature = "source",
+            InstalledVersion = "1.2.0",
+            AvailableVersion = "1.4.0",
+            Status = ModUpdateStatus.UpdateAvailable
+        };
+        var notification = new RelayNotification(
+            "Dostępna aktualizacja moda",
+            "Better Combat",
+            DateTimeOffset.UtcNow)
+        {
+            Update = update
+        };
+        viewModel.Notifications.Add(notification);
+
+        viewModel.SelectedNotification = notification;
+
+        Assert.True(viewModel.IsAvailableUpdateSelected);
+        Assert.Equal(540, viewModel.NotificationPopupWidth);
+        Assert.Equal("Nexus Mods", notification.UpdatePlatformDisplay);
+        Assert.Equal("NEXUS MODS", notification.UpdatePlatformLabel);
+        Assert.Equal("1.2.0", notification.UpdateInstalledVersionDisplay);
+        Assert.Equal("1.4.0", notification.UpdateAvailableVersionDisplay);
+        Assert.Equal("Data wydania nieznana", notification.UpdateDateDisplay);
+        Assert.Equal(
+            "CONNECT nie udostępnił historii zmian dla tego wydania.",
+            notification.UpdateChangelogDisplay);
+
+        var incompatible = notification with
+        {
+            Update = update with { LoaderCompatibility = ModUpdateCompatibility.Incompatible }
+        };
+        viewModel.SelectedNotification = incompatible;
+        Assert.Equal("Niezgodna wersja moda", incompatible.DisplayTitle);
+        Assert.True(viewModel.IsSelectedUpdateIncompatible);
+        Assert.Equal("NIEZGODNA WERSJA", viewModel.UpdateApplyButtonText);
+        viewModel.SelectedNotification = notification;
+
+        viewModel.BackToNotificationsCommand.Execute(null);
+
+        Assert.Null(viewModel.SelectedNotification);
+        Assert.Equal(540, viewModel.NotificationPopupWidth);
+        Assert.Single(viewModel.Notifications);
+    }
+
+    [Fact]
+    public void ManualUpdateReplacementRequiresTheSameConfirmedIdentityAndEngine()
+    {
+        var gameId = Guid.NewGuid();
+        var identityMethod = typeof(MainWindowViewModel).GetMethod(
+            "HasSameConfirmedModIdentity",
+            System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!;
+        var existing = CreateIdentity(gameId, "official-package-id", "Unity");
+
+        Assert.True((bool)identityMethod.Invoke(
+            null,
+            [existing, CreateIdentity(gameId, "official-package-id", "Unity")])!);
+        Assert.False((bool)identityMethod.Invoke(
+            null,
+            [existing, CreateIdentity(gameId, "different-id", "Unity")])!);
+        Assert.False((bool)identityMethod.Invoke(
+            null,
+            [existing, CreateIdentity(gameId, "official-package-id", "Unreal")])!);
+        Assert.False((bool)identityMethod.Invoke(
+            null,
+            [existing, CreateIdentity(gameId, "official-package-id", "Unity", ModIdentityConfidence.Inferred)])!);
+
+        static ModIdentity CreateIdentity(
+            Guid id,
+            string originalId,
+            string engine,
+            ModIdentityConfidence confidence = ModIdentityConfidence.Confirmed) =>
+            new()
+            {
+                RelayModId = Guid.NewGuid(),
+                GameId = id,
+                OriginalId = originalId,
+                Version = "2.0.0",
+                Engine = engine,
+                ContentSha256 = new string('A', 64),
+                ArchiveSha256 = new string('B', 64),
+                WorkContentSignature = new string('C', 64),
+                AnalyzedArchiveSize = 1,
+                AnalyzedArchiveLastWriteUtc = DateTimeOffset.UtcNow,
+                Confidence = confidence
+            };
     }
 
     [Fact]
@@ -1904,6 +4046,42 @@ public sealed class NavigationAndEngineTests
             BackupFiles = []
         });
         await confirmTask;
+    }
+
+    [Fact]
+    public async Task ConfirmModImportFailureShowsFriendlyNotificationAndKeepsTechnicalDetailsInDiagnostics()
+    {
+        var failure = new IOException("SQLite error at C:\\private\\relay.db");
+        var errorHandler = new StubErrorHandler();
+        var modLibrary = new StubModLibraryService
+        {
+            ImportGate = new TaskCompletionSource<ModImportResult>(
+                TaskCreationOptions.RunContinuationsAsynchronously)
+        };
+        var viewModel = CreateViewModel(
+            errorHandler: errorHandler,
+            modLibraryService: modLibrary,
+            modRepository: new StubModRepository());
+        var game = new Game
+        {
+            Id = Guid.NewGuid(),
+            Name = "Fixture",
+            InstallPath = Path.GetTempPath()
+        };
+
+        viewModel.OpenAddModModalCommand.Execute(new GameCardViewModel(game));
+        viewModel.QueueModArchive("C:\\RelayTests\\broken.zip");
+        var confirmTask = viewModel.ConfirmModImportCommand.ExecuteAsync(null);
+        modLibrary.ImportGate.SetException(failure);
+        await confirmTask;
+
+        var notification = Assert.Single(viewModel.Notifications);
+        Assert.Equal("Nie udało się dodać moda", notification.Title);
+        Assert.Contains("DIAGNOSTICS", notification.Message);
+        Assert.DoesNotContain("SQLite error", notification.Message);
+        Assert.DoesNotContain("private", notification.Message);
+        Assert.Contains("DIAGNOSTICS", viewModel.DropPreviewMessage);
+        Assert.Same(failure, Assert.Single(errorHandler.Exceptions));
     }
 
     [Fact]
@@ -2016,6 +4194,26 @@ public sealed class NavigationAndEngineTests
         Assert.Null(repository.Games.Single().IconPath);
     }
 
+    [Fact]
+    public async Task DependencyPageCommandRejectsUrlForDifferentMod()
+    {
+        var errors = new StubErrorHandler();
+        var viewModel = CreateViewModel(errorHandler: errors);
+        var match = new SmartDependencyMatch
+        {
+            Name = "Example",
+            Platform = ConnectPlatform.NexusMods,
+            PlatformGameId = "skyrim",
+            PlatformModId = "123",
+            OfficialPageUrl = "https://www.nexusmods.com/skyrim/mods/456",
+            RecognitionStatus = SmartDependencyRecognitionStatus.Confirmed
+        };
+
+        await viewModel.OpenSmartDependencyPageCommand.ExecuteAsync(match);
+
+        Assert.Single(errors.Exceptions);
+    }
+
     private static MainWindowViewModel CreateViewModel(
         TimeSpan? tick = null,
         TimeSpan? completion = null,
@@ -2036,7 +4234,14 @@ public sealed class NavigationAndEngineTests
         IModDependencyCheckService? modDependencyCheckService = null,
         IDependencyNotificationService? dependencyNotifications = null,
         IModDependencyGraphService? modDependencyGraphService = null,
-        IModLoadOrderService? modLoadOrderService = null)
+        IModLoadOrderService? modLoadOrderService = null,
+        IBagService? bagService = null,
+        IConnectService? connectService = null,
+        IBackgroundTaskRunner? backgroundTaskRunner = null,
+        IModConflictCheckService? modConflictCheckService = null,
+        IGameOperationState? gameOperations = null,
+        ISafeScanService? safeScan = null,
+        IRunningGameDetector? runningGameDetector = null)
     {
         var paths = new StubAppDataPaths();
         return new MainWindowViewModel(
@@ -2057,13 +4262,106 @@ public sealed class NavigationAndEngineTests
             modLibraryService: modLibraryService,
             modWarehouse: modWarehouse,
             gameArtwork: gameArtwork,
+            safeScan: safeScan,
             modShieldResults: modShieldResults,
             gameBackups: gameBackups,
             modLoaderService: modLoaderService,
             modDependencyCheckService: modDependencyCheckService ?? new StubModDependencyCheckService(),
             dependencyNotifications: dependencyNotifications,
             modDependencyGraphService: modDependencyGraphService ?? new StubModDependencyGraphService(),
-            modLoadOrderService: modLoadOrderService);
+            modLoadOrderService: modLoadOrderService,
+            modConflictCheckService: modConflictCheckService,
+            bagService: bagService,
+            connectService: connectService,
+            backgroundTaskRunner: backgroundTaskRunner,
+            gameOperations: gameOperations,
+            runningGameDetector: runningGameDetector);
+    }
+
+    private sealed class BlockingRunningGameDetector : IRunningGameDetector
+    {
+        private readonly TaskCompletionSource _release =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource<CancellationToken> Started { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource Finished { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task<bool> IsRunningAsync(Game game, CancellationToken cancellationToken = default)
+        {
+            Started.TrySetResult(cancellationToken);
+            try
+            {
+                await Task.WhenAny(_release.Task, Task.Delay(Timeout.Infinite, cancellationToken));
+                cancellationToken.ThrowIfCancellationRequested();
+                return false;
+            }
+            finally
+            {
+                Finished.TrySetResult();
+            }
+        }
+
+        public void Release() => _release.TrySetResult();
+    }
+
+    private sealed class FailingSafeScanService : ISafeScanService
+    {
+        public event EventHandler<SafeScanProgress>? ProgressChanged
+        {
+            add { }
+            remove { }
+        }
+
+        public Task<SafeScanResult> ScanAsync(
+            Game game,
+            IReadOnlyList<Mod> mods,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<bool> HasPendingRecoveryAsync(
+            Guid gameId,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(true);
+
+        public Task RecoverInterruptedSessionsAsync(CancellationToken cancellationToken = default) =>
+            Task.FromException(new InvalidOperationException("Safe Scan recovery is unresolved."));
+    }
+
+    private sealed class DeferredSafeScanService : ISafeScanService
+    {
+        private readonly TaskCompletionSource<bool> _recovery =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public event EventHandler<SafeScanProgress>? ProgressChanged
+        {
+            add { }
+            remove { }
+        }
+
+        public TaskCompletionSource<bool> RecoveryStarted { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task<SafeScanResult> ScanAsync(
+            Game game,
+            IReadOnlyList<Mod> mods,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<bool> HasPendingRecoveryAsync(
+            Guid gameId,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(false);
+
+        public Task RecoverInterruptedSessionsAsync(CancellationToken cancellationToken = default)
+        {
+            RecoveryStarted.TrySetResult(true);
+            return _recovery.Task.WaitAsync(cancellationToken);
+        }
+
+        public void CompleteRecovery() => _recovery.TrySetResult(true);
     }
 
     private static ModDependencyGraphReachableNode DependentNode(Mod mod, int depth) =>
@@ -2129,6 +4427,7 @@ public sealed class NavigationAndEngineTests
     private sealed class StubModDependencyCheckService : IModDependencyCheckService
     {
         public IReadOnlyList<ModDependencyCheckRecord> Results { get; set; } = [];
+        public Func<Game, IReadOnlyList<Mod>, IReadOnlyList<ModDependencyCheckRecord>>? ResultsFactory { get; set; }
         public List<Mod> CheckedMods { get; } = [];
 
         public Task<IReadOnlyList<ModDependencyCheckRecord>> CheckAsync(
@@ -2141,7 +4440,7 @@ public sealed class NavigationAndEngineTests
         {
             CheckedMods.AddRange(mods);
             progress?.Report(new ModDependencyCheckProgress(mods.Count, mods.Count));
-            return Task.FromResult(Results);
+            return Task.FromResult(ResultsFactory?.Invoke(game, mods) ?? Results);
         }
 
         public Task<IReadOnlyList<ModDependencyCheckRecord>> GetResultsAsync(
@@ -2182,6 +4481,12 @@ public sealed class NavigationAndEngineTests
             CancellationToken cancellationToken = default) =>
             Task.FromResult(new ModDependencyGraph { GameId = gameId });
 
+        public Task<ModDependencyGraph> GetGraphForPlannedModsAsync(
+            Guid gameId,
+            IReadOnlyList<Mod> plannedMods,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(new ModDependencyGraph { GameId = gameId });
+
         public Task<ModDependencyGraphTraversal> GetDependenciesAsync(
             Guid gameId,
             Guid modId,
@@ -2217,28 +4522,50 @@ public sealed class NavigationAndEngineTests
         : IDependencyNotificationService
     {
         private DependencyNotification _notification = notification;
+        public bool RejectAcknowledgement { get; init; }
+        public TaskCompletionSource EnrichmentStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource? EnrichmentRelease { get; init; }
 
         public Task<IReadOnlyList<DependencyNotification>> GetAllAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<DependencyNotification>>([_notification]);
 
         public Task<IReadOnlyList<DependencyNotification>> SynchronizeAsync(
             Game game, IReadOnlyList<Mod> mods, IReadOnlyList<ModDependencyCheckRecord> records,
-            CancellationToken cancellationToken = default) => GetAllAsync(cancellationToken);
+            CancellationToken cancellationToken = default, Guid? activationModId = null,
+            bool beginLookup = false) => GetAllAsync(cancellationToken);
+
+        public async Task<IReadOnlyList<DependencyNotification>> EnrichAsync(
+            Game game, IReadOnlyList<Mod> mods, IReadOnlyList<ModDependencyCheckRecord> records,
+            CancellationToken cancellationToken = default, Guid? activationModId = null)
+        {
+            EnrichmentStarted.TrySetResult();
+            if (EnrichmentRelease is not null)
+                await EnrichmentRelease.Task.WaitAsync(cancellationToken);
+            _notification = _notification with { IsSearchingDependencies = false };
+            return await GetAllAsync(cancellationToken);
+        }
 
         public Task<IReadOnlyList<DependencyNotification>> SynchronizeLoadOrderAsync(
             Game game, IReadOnlyList<Mod> mods, CancellationToken cancellationToken = default) =>
             GetAllAsync(cancellationToken);
 
+        public Task<IReadOnlyList<DependencyNotification>> SynchronizeConflictAsync(
+            Game game,
+            IReadOnlyList<Mod> mods,
+            ModConflictCheckRecord record,
+            CancellationToken cancellationToken = default) =>
+            GetAllAsync(cancellationToken);
+
         public Task<bool> AcknowledgeAsync(string id, DateTimeOffset updatedAt, CancellationToken cancellationToken = default)
         {
-            if (_notification.Id != id || _notification.UpdatedAt != updatedAt)
+            if (RejectAcknowledgement || _notification.Id != id || _notification.UpdatedAt != updatedAt)
                 return Task.FromResult(false);
             _notification = _notification with { IsRead = true };
             return Task.FromResult(true);
         }
 
-        public Task<IReadOnlyList<DependencyNotification>> RefreshBackgroundAsync(CancellationToken cancellationToken = default) =>
-            GetAllAsync(cancellationToken);
+        public Task<DependencyNotificationRefreshResult> RefreshBackgroundAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(new DependencyNotificationRefreshResult { Notifications = [_notification], Issues = [] });
     }
 
     private sealed class StubModShieldResults(Guid first, Guid second) : IModShieldResults
@@ -2342,6 +4669,216 @@ public sealed class NavigationAndEngineTests
             Task.FromResult(Mods.RemoveAll(mod => mod.Id == id) != 0);
     }
 
+    private sealed class StubBagService : IBagService
+    {
+        public Exception? CreateFailure { get; init; }
+        public BagActivationResult? ActivationResult { get; init; }
+
+        public Task<IReadOnlyList<Bag>> GetByGameAsync(
+            Guid gameId,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<Bag>>([]);
+
+        public Task<Bag> CreateAsync(
+            Guid gameId,
+            string name,
+            IReadOnlyCollection<Guid>? modIds = null,
+            CancellationToken cancellationToken = default) =>
+            Task.FromException<Bag>(CreateFailure ?? new NotSupportedException());
+
+        public Task<Bag> CreateAsync(
+            Guid gameId,
+            string name,
+            IReadOnlyCollection<BagModSelection> selections,
+            CancellationToken cancellationToken = default) =>
+            Task.FromException<Bag>(CreateFailure ?? new NotSupportedException());
+
+        public Task<Bag> UpdateAsync(
+            Guid bagId,
+            IReadOnlyCollection<Guid> modIds,
+            CancellationToken cancellationToken = default) =>
+            Task.FromException<Bag>(new NotSupportedException());
+
+        public Task<Bag> UpdateAsync(
+            Guid bagId,
+            IReadOnlyCollection<BagModSelection> selections,
+            CancellationToken cancellationToken = default) =>
+            Task.FromException<Bag>(new NotSupportedException());
+
+        public Task<Bag> UpdateAsync(
+            Guid bagId,
+            string name,
+            IReadOnlyCollection<BagModSelection> selections,
+            CancellationToken cancellationToken = default) =>
+            Task.FromException<Bag>(new NotSupportedException());
+
+        public Task<Bag> RenameAsync(
+            Guid bagId,
+            string name,
+            CancellationToken cancellationToken = default) =>
+            Task.FromException<Bag>(new NotSupportedException());
+
+        public Task<bool> DeleteAsync(Guid bagId, CancellationToken cancellationToken = default) =>
+            Task.FromResult(false);
+
+        public Task SetActiveAsync(
+            Guid gameId,
+            Guid? bagId,
+            CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+
+        public Task<BagActivationResult> ActivateAsync(
+            Guid gameId,
+            Guid bagId,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(ActivationResult ?? new BagActivationResult { Success = false });
+
+        public Task<BagActivationResult> DeactivateAsync(
+            Guid gameId,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(new BagActivationResult { Success = false });
+
+        public Task<BagActivationResult> PreflightAsync(
+            Guid gameId,
+            Guid bagId,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(new BagActivationResult { Success = false });
+    }
+
+    private sealed class StubModConflictCheckService : IModConflictCheckService
+    {
+        public ModConflictCheckRecord? CurrentCheck { get; init; }
+        public ModConflictResolutionPlan? AppliedPlan { get; private set; }
+        public Func<ModConflictResolutionPlan, Task>? ApplyCallback { get; init; }
+
+        public Task<ModConflictCheckRecord> CheckAsync(
+            Game game,
+            IReadOnlyList<Mod> mods,
+            CancellationToken cancellationToken = default) =>
+            CurrentCheck is null
+                ? throw new InvalidOperationException("The current conflict check was not configured.")
+                : Task.FromResult(CurrentCheck);
+
+        public Task<ModConflictCheckRecord> CheckCurrentContentWithoutPersistingAsync(
+            Game game,
+            IReadOnlyList<Mod> mods,
+            CancellationToken cancellationToken = default) =>
+            CheckAsync(game, mods, cancellationToken);
+
+        public Task<ModConflictResolutionPlan> CreateResolutionPlanAsync(
+            Game game,
+            IReadOnlyList<Mod> mods,
+            IReadOnlyCollection<Guid>? candidateKeepModIds = null,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(new ModConflictResolutionPlan
+            {
+                GameId = game.Id,
+                KeepModId = Guid.Empty,
+                RequiresUserConfirmation = false
+            });
+
+        public async Task<ModConflictApplyResult> ApplyResolutionAsync(
+            Game game,
+            IReadOnlyList<Mod> mods,
+            ModConflictResolutionPlan plan,
+            CancellationToken cancellationToken = default)
+        {
+            AppliedPlan = plan;
+            if (ApplyCallback is not null)
+                await ApplyCallback(plan);
+            return new ModConflictApplyResult
+            {
+                Applied = true,
+                Verified = true,
+                DisabledModIds = plan.DisableModIds
+            };
+        }
+    }
+
+    private sealed class RecordingConnectService(IModRepository mods) : IConnectService
+    {
+        public int FindMatchesCount { get; private set; }
+        public ConnectDetectionInput? LastInput { get; private set; }
+
+        public Task<ModConnectSource?> GetSourceAsync(
+            Guid gameId,
+            Guid modId,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<ModConnectSource?>(null);
+
+        public async Task<IReadOnlyList<ConnectDetectionInput>> GetDetectionInputsAsync(
+            Guid gameId,
+            CancellationToken cancellationToken = default)
+        {
+            var gameMods = await mods.GetByGameAsync(gameId, cancellationToken);
+            return gameMods.Select(mod => new ConnectDetectionInput
+            {
+                ModId = mod.Id,
+                GameId = mod.GameId,
+                GameName = "Fixture Game",
+                ModName = mod.Name,
+                ArchivePath = mod.ArchivePath,
+                ArchiveFileName = mod.ArchivePath is null ? null : Path.GetFileName(mod.ArchivePath),
+                Identity = mod.Identity
+            }).ToArray();
+        }
+
+        public Task<IReadOnlyList<ConnectPlatformLookupResult>> FindMatchesAsync(
+            ConnectDetectionInput input,
+            CancellationToken cancellationToken = default)
+        {
+            LastInput = input;
+            FindMatchesCount++;
+            return Task.FromResult<IReadOnlyList<ConnectPlatformLookupResult>>([]);
+        }
+
+        public Task<IReadOnlyList<ConnectPlatformLookupResult>> FindDependencyMatchesAsync(
+            ModDependencyCheckResult result,
+            string? targetIdentifier,
+            string? gameName,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<ConnectPlatformLookupResult>>([]);
+
+        public Task<IReadOnlyList<ConnectPlatformLookupResult>> FindNexusBatchMatchesAsync(
+            IReadOnlyCollection<ConnectDetectionInput> inputs,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<ConnectPlatformLookupResult>>([]);
+
+        public Task<ConnectPlatformLookupResult> RefreshSourceAsync(
+            ConnectDetectionInput input,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(new ConnectPlatformLookupResult
+            {
+                Platform = input.ExistingSource?.Platform ?? ConnectPlatform.Unknown,
+                Status = ConnectPlatformOperationStatus.InsufficientEvidence
+            });
+
+        public Task SetManualSourceAsync(
+            ModConnectSource source,
+            CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+    }
+
+    private sealed class QueuedBackgroundTaskRunner : IBackgroundTaskRunner
+    {
+        public List<Func<CancellationToken, Task>> Queued { get; } = [];
+
+        public Task RunAsync(
+            Func<CancellationToken, Task> operation,
+            CancellationToken cancellationToken = default)
+        {
+            Queued.Add(operation);
+            return Task.CompletedTask;
+        }
+
+        public Task RunNextAsync()
+        {
+            var operation = Assert.Single(Queued);
+            Queued.Clear();
+            return operation(CancellationToken.None);
+        }
+    }
+
     private sealed class StubModLoadOrderService : IModLoadOrderService
     {
         public ModLoadOrderRecord Result { get; set; } = null!;
@@ -2360,6 +4897,29 @@ public sealed class NavigationAndEngineTests
             Guid gameId,
             CancellationToken cancellationToken = default) =>
             Task.FromResult<ModLoadOrderRecord?>(null);
+
+        public Task<ModLoadOrderRecord> EvaluatePlannedAsync(
+            Game game,
+            IReadOnlyList<Mod> plannedMods,
+            CancellationToken cancellationToken = default,
+            IReadOnlySet<Guid>? staleIdentityModIds = null) =>
+            Task.FromResult(Result);
+    }
+
+    private sealed class NotRunningGameDetector : IRunningGameDetector
+    {
+        public Task<bool> IsRunningAsync(Game game, CancellationToken cancellationToken = default) =>
+            Task.FromResult(false);
+    }
+
+    private sealed class CleanBagShieldResults : IModShieldResults
+    {
+        public Task InvalidateAsync(Mod mod, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task RecordAsync(Mod mod, RelayShieldScanResult archive, RelayShieldScanResult? work,
+            CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task<ModShieldSummary> GetSummaryAsync(Guid gameId, IReadOnlyList<Mod> mods,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(new ModShieldSummary(mods.Count, mods.Count, 0, 0, 0));
     }
 
     private sealed class StubModLibraryService : IModLibraryService
@@ -2368,11 +4928,15 @@ public sealed class NavigationAndEngineTests
         public int DisableCount { get; private set; }
         public int InstallCount { get; private set; }
         public int RecoveryCount { get; private set; }
+        public Task<IReadOnlyList<ModInstallRecoveryResult>>? RecoveryTask { get; init; }
+        public TaskCompletionSource<bool>? RecoveryStarted { get; init; }
         public IOException? VerificationFailure { get; init; }
         public List<Guid> VerifiedModIds { get; } = [];
         public List<Guid> DisabledModIds { get; } = [];
         public List<Guid> InstalledModIds { get; } = [];
         public TaskCompletionSource<ModImportResult>? ImportGate { get; set; }
+        public ModImportResult? ImportResult { get; set; }
+        public Func<string, ModImportResult>? ImportResultFactory { get; set; }
         public ModImportResult? DisableResult { get; set; }
         public Func<Mod, ModImportResult>? DisableResultFactory { get; set; }
         public ModImportResult? InstallResult { get; init; }
@@ -2386,7 +4950,9 @@ public sealed class NavigationAndEngineTests
             ImportCount++;
             if (ImportGate is not null)
                 await ImportGate.Task.WaitAsync(cancellationToken);
-            return new ModImportResult
+            return ImportResultFactory?.Invoke(archivePath)
+                ?? ImportResult
+                ?? new ModImportResult
             {
                 Name = "Fixture mod", ArchivePath = archivePath, ArchiveSize = 1, Format = "ZIP",
                 ModType = "Fixture", Status = "NIEZAINSTALOWANY", CopiedFiles = [], BackupFiles = []
@@ -2404,6 +4970,10 @@ public sealed class NavigationAndEngineTests
             new();
         public Task<ModImportResult> ImportLoaderPackageAsync(
             Guid gameId, string gameName, string installPath, string archivePath, Guid modId,
+            CancellationToken cancellationToken = default) =>
+            Task.FromException<ModImportResult>(new NotSupportedException());
+        public Task<ModImportResult> PrepareUpdateArchiveAsync(
+            Game game, Mod existingMod, string archivePath,
             CancellationToken cancellationToken = default) =>
             Task.FromException<ModImportResult>(new NotSupportedException());
         public Task<ModVerificationResult> VerifyAsync(
@@ -2450,8 +5020,11 @@ public sealed class NavigationAndEngineTests
             });
         }
         public Task<IReadOnlyList<ModInstallRecoveryResult>> RecoverInterruptedInstallsAsync(
-            CancellationToken cancellationToken = default) =>
-            Task.FromResult<IReadOnlyList<ModInstallRecoveryResult>>([]);
+            CancellationToken cancellationToken = default)
+        {
+            RecoveryStarted?.TrySetResult(true);
+            return RecoveryTask ?? Task.FromResult<IReadOnlyList<ModInstallRecoveryResult>>([]);
+        }
         public Task<ModImportResult> InstallAsync(Mod mod, string installPath, string? targetDirectory = null,
             CancellationToken cancellationToken = default)
         {
@@ -2488,6 +5061,7 @@ public sealed class NavigationAndEngineTests
         public int CommitCount { get; private set; }
         public int RestoreCount { get; private set; }
         public bool ThrowOnCommit { get; init; }
+        public bool ReturnNullOnStage { get; init; }
 
         public string EnsureGameFolder(Game game) => Path.Combine(ModsDirectory, game.Id.ToString("N"));
         public string EnsureModFolder(Game game, Mod mod) =>
@@ -2498,20 +5072,46 @@ public sealed class NavigationAndEngineTests
             string sourceArchivePath,
             CancellationToken cancellationToken = default) =>
             Task.FromResult(sourceArchivePath);
+        public Task<IReadOnlyList<BackgroundVerificationIssue>> VerifyArchivesAsync(
+            Game game,
+            IReadOnlyCollection<Mod> mods,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<BackgroundVerificationIssue>>([]);
+        public Task RestoreArchiveAsync(
+            Game game,
+            Mod mod,
+            CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+        public Task<bool> VerifyRecoveryCopyAsync(
+            Game game,
+            Mod mod,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(true);
+        public Task RemoveArchiveAsync(
+            Game game,
+            Mod mod,
+            string archivePath,
+            string expectedSha256,
+            CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
         public void DeleteMod(Game game, Mod mod) { }
         public ModWarehouseDeletion? StageDeleteMod(Game game, Mod mod)
         {
             StagedModIds.Add(mod.Id);
+            if (ReturnNullOnStage)
+                return null;
+
             return new ModWarehouseDeletion(
                 Path.Combine(EnsureModFolder(game, mod), "source"),
                 Path.Combine(EnsureGameFolder(game), $".relay-delete-{Guid.NewGuid():N}"));
         }
         public void RestoreStagedModDeletion(ModWarehouseDeletion deletion) => RestoreCount++;
-        public void CommitStagedModDeletion(ModWarehouseDeletion deletion)
+        public ModWarehouseCommitResult CommitStagedModDeletion(ModWarehouseDeletion deletion)
         {
             CommitCount++;
             if (ThrowOnCommit)
                 throw new IOException("Fixture archive commit failure.");
+            return new ModWarehouseCommitResult(null);
         }
         public Task<IReadOnlyDictionary<Guid, string>> MigrateAsync(
             IReadOnlyCollection<Game> games,
@@ -2523,12 +5123,14 @@ public sealed class NavigationAndEngineTests
     private sealed class StubModLoaderService : IModLoaderService
     {
         public required ModLoaderPreparationResult PreparationResult { get; init; }
+        public required ModLoaderInstallResult PreparedResult { get; init; }
         public required ModLoaderInstallResult InstallResult { get; init; }
         public int InstallCalls { get; private set; }
         public bool BlockUntilCancelled { get; set; }
         public TaskCompletionSource InstallStarted { get; set; } =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
         public List<IReadOnlyCollection<string>> ConfirmedExistingFiles { get; } = [];
+        public List<bool> InstallationConfirmations { get; } = [];
 
         public Task<ModLoaderPreparationResult> PrepareInstallAsync(
             Game game,
@@ -2541,14 +5143,16 @@ public sealed class NavigationAndEngineTests
             Mod mod,
             ModLoaderInstallPlan plan,
             IReadOnlyCollection<string> confirmedExistingFiles,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default,
+            bool installationConfirmed = false)
         {
             InstallCalls++;
             ConfirmedExistingFiles.Add(confirmedExistingFiles.ToArray());
+            InstallationConfirmations.Add(installationConfirmed);
             InstallStarted.TrySetResult();
             if (BlockUntilCancelled)
                 await Task.Delay(Timeout.Infinite, cancellationToken);
-            return InstallResult;
+            return installationConfirmed ? InstallResult : PreparedResult;
         }
     }
 
